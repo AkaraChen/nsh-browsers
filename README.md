@@ -4,12 +4,12 @@ Cross-platform installed browser enumeration and targeted URL launching for [Nat
 
 Built for [eta#1386](https://github.com/0xfe-project/eta/issues/1386) on top of:
 
-- [`browser-locations-core`](https://crates.io/crates/browser-locations-core/0.2.2) `0.2.2` (browser executable discovery across macOS, Windows, and Linux)
+- [`browser-locations-core`](https://crates.io/crates/browser-locations-core/2.0.0) `2.0.0` (browser executable discovery across macOS, Windows, and Linux)
 - [`webbrowser`](https://github.com/amodm/webbrowser-rs) (`1.2.x`, Safari probing and named macOS launches for Chrome Stable, Firefox Stable, Opera Stable, and Safari)
 
 ## Targeted `nsh-core` Version
 
-`nsh-browsers` targets **`nsh-core` `0.8`** (`"nsh": ">=0.8"` in [`nsh.json`](nsh.json)), matching `nsh` `0.8.0` and `eta`'s `apps/client/nsh.lock` (`nsh-extra` `0.8.0`). All required `nsh-core` APIs (`#[native_module]`, `#[module(flat)]`, `#[derive(JsObject)]`, `System`, `Access::allows_open_url`, `nsh_core::open_url`, `JsError`, `codes::UNAVAILABLE`) are present in `0.8` with no dependency conflict with `browser-locations-core` `0.2.2` or `webbrowser`.
+`nsh-browsers` targets **`nsh-core` `0.8`** (`"nsh": ">=0.8"` in [`nsh.json`](nsh.json)), matching `nsh` `0.8.0` and `eta`'s `apps/client/nsh.lock` (`nsh-extra` `0.8.0`). All required `nsh-core` APIs (`#[native_module]`, `#[module(flat)]`, `#[derive(JsObject)]`, `System`, `Access::allows_open_url`, `nsh_core::open_url`, `JsError`, `codes::UNAVAILABLE`) are present in `0.8` with no dependency conflict with `browser-locations-core` `2.0.0` or `webbrowser`.
 
 ## Installation
 
@@ -146,7 +146,7 @@ Because `webbrowser` (`1.2.x`) only supports named browsers (`Default`, `Firefox
 | `firefox-nightly` | Firefox Nightly | `nightly` | `open -a <Firefox Nightly.app> <url>` | Direct spawn (`firefox.exe`) | Direct spawn (`firefox-nightly`) |
 | `firefox-esr` | Firefox ESR | `esr` | `open -a <Firefox ESR.app> <url>` | Direct spawn (`firefox.exe`) | Direct spawn (`firefox-esr`) |
 | `floorp-default` | Floorp | `default` | `open -a <Floorp.app> <url>` | Direct spawn (`floorp.exe`) | Direct spawn (`floorp` / Flatpak) |
-| `helium-default` | Helium | `default` | `open -a <Helium.app> <url>` | Direct spawn (`Helium.exe`) | Direct spawn (`helium`) |
+| `helium-default` | Helium | `default` | `open -a <Helium.app> <url>` | Direct spawn (`Helium.exe`) | Direct spawn (`helium` / AppImage) |
 | `librewolf-default` | LibreWolf | `default` | `open -a <LibreWolf.app> <url>` | Direct spawn (`librewolf.exe`) | Direct spawn (`librewolf` / Flatpak) |
 | `opera-stable` | Opera | `stable` | `webbrowser::open_browser(Opera)` (or `open -a` / direct spawn on channel fallback or override) | Direct spawn (`launcher.exe`) | Direct spawn (`opera`) |
 | `opera-beta` | Opera Beta | `beta` | `open -a <Opera Beta.app> <url>` | Direct spawn (`launcher.exe`) | Direct spawn (`opera-beta`) |
@@ -163,7 +163,7 @@ Because `webbrowser` (`1.2.x`) only supports named browsers (`Default`, `Firefox
 |---|---|---|---|
 | **macOS** | Discovers installed browsers (`browser-locations-core` + `Safari` via `webbrowser`) | `webbrowser` for Safari / Chrome Stable / Firefox Stable / Opera Stable; `open -a <bundle> <url>` for all others | `NSWorkspace.URLForApplicationToOpenURL("https://example.com")` (truthful `boolean \| null`) |
 | **Windows** | Discovers installed browsers (`browser-locations-core`) | Spawns resolved `.exe` path with URL argument | `AssocQueryStringW` (`ASSOCSTR_EXECUTABLE` for `https`) (truthful `boolean \| null`) |
-| **Linux** (excluding `ohos`) | Discovers installed browsers (`browser-locations-core`, incl. Snap & Flatpak) | Spawns resolved binary / wrapper path with URL argument | `xdg-mime query default x-scheme-handler/https` + `.desktop` `Exec=` canonical path match (truthful `boolean \| null`) |
+| **Linux** (excluding `ohos`) | Discovers installed browsers (`browser-locations-core`, incl. Snap, Flatpak & AppImage) | Spawns resolved binary / wrapper path with URL argument | `xdg-mime query default x-scheme-handler/https` + `.desktop` `Exec=` canonical path match (truthful `boolean \| null`) |
 | **Web (`wasm32`)** | `[]` | Rejects with `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "web"`) | N/A |
 | **iOS** | `[]` | Rejects with `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "ios"`) | N/A |
 | **Android** | `[]` | Rejects with `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "android"`) | N/A |

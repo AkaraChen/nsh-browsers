@@ -453,8 +453,13 @@ fn live_open_url_with() {
             .cloned()
             .unwrap_or_else(|| panic!("requested NSH_BROWSERS_TEST_ID={wanted} not in {browsers:?}"))
     } else {
-        browsers
-            .first()
+        // Fresh Chrome profiles on CI runners display a blocking First Run dialog before
+        // loading CLI URLs; prefer non-blocking browsers first when available.
+        let preference = ["firefox-stable", "safari-stable", "edge-stable", "chrome-stable"];
+        preference
+            .iter()
+            .find_map(|id| browsers.iter().find(|b| b.id == *id))
+            .or_else(|| browsers.first())
             .cloned()
             .expect("expected at least one installed browser for live_open_url_with")
     };

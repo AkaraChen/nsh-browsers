@@ -111,9 +111,9 @@ dependencies = [
 
 [[package]]
 name = "browser-locations-core"
-version = "0.2.2"
+version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e8568884ee94453008f21a23f24c19e1435f3c6764c8e98449b1f0247883bf0"
+checksum = "62da3646501c911384107d5ab088de6c08722f2fb7162eff489bb968d7bd424c"
 dependencies = [
  "thiserror",
 ]
