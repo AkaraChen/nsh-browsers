@@ -10,7 +10,7 @@ use std::process::Command;
 use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use nsh_browsers::{BrowserInfo, OpenError, list_browsers, open_url_with};
+use nsh_browsers::{BrowserError, BrowserInfo, list_browsers, open_url_with};
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -109,7 +109,7 @@ fn wait_for_file(path: &Path, timeout: Duration) -> Option<String> {
 #[test]
 fn list_browsers_items_have_valid_fields_and_at_most_one_default() {
     let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let browsers = list_browsers();
+    let browsers = list_browsers().expect("list_browsers succeeds on desktop");
     let mut ids = BTreeSet::new();
     let mut default_count = 0usize;
 
@@ -139,7 +139,7 @@ fn open_url_with_rejects_unknown_id_and_invalid_urls() {
     let err = open_url_with("https://example.com", "definitely-unknown-browser").expect_err("unknown id should fail");
     assert_eq!(
         err,
-        OpenError::UnknownId {
+        BrowserError::UnknownId {
             id: "definitely-unknown-browser".to_owned(),
         }
     );
@@ -153,7 +153,7 @@ fn open_url_with_rejects_unknown_id_and_invalid_urls() {
     ] {
         let err = open_url_with(bad_url, "chrome-stable").expect_err("invalid URL must fail");
         assert!(
-            matches!(err, OpenError::InvalidUrl { .. }),
+            matches!(err, BrowserError::InvalidUrl { .. }),
             "expected InvalidUrl for `{bad_url}`, got {err:?}"
         );
     }
@@ -162,7 +162,11 @@ fn open_url_with_rejects_unknown_id_and_invalid_urls() {
 #[test]
 fn open_url_with_reports_not_installed_when_browser_family_is_absent() {
     let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let installed_ids: BTreeSet<String> = list_browsers().into_iter().map(|b| b.id).collect();
+    let installed_ids: BTreeSet<String> = list_browsers()
+        .expect("list_browsers succeeds on desktop")
+        .into_iter()
+        .map(|b| b.id)
+        .collect();
     let candidates = [
         ("helium-default", "helium-"),
         ("floorp-default", "floorp-"),
@@ -180,7 +184,7 @@ fn open_url_with_reports_not_installed_when_browser_family_is_absent() {
 
     assert_eq!(
         open_url_with("https://example.com", target),
-        Err(OpenError::NotInstalled { id: target.to_owned() })
+        Err(BrowserError::NotInstalled { id: target.to_owned() })
     );
 }
 
@@ -202,7 +206,7 @@ fn saved_id_re_resolves_after_channel_change_and_fails_when_removed() {
 
     // 1. Saved ID `zen-twilight` resolves directly to the Twilight channel executable.
     guard.set("BROWSER_LOCATIONS_ZEN_TWILIGHT_PATH", &twilight_bin);
-    let listed = list_browsers();
+    let listed = list_browsers().expect("list_browsers succeeds on desktop");
     assert!(
         listed.iter().any(|b| b.id == "zen-twilight"),
         "expected zen-twilight in {listed:?}"
@@ -227,10 +231,14 @@ fn saved_id_re_resolves_after_channel_change_and_fails_when_removed() {
 
     // 3. Removing all overrides returns NotInstalled if Zen is not system-installed.
     guard.remove("BROWSER_LOCATIONS_ZEN_STABLE_PATH");
-    if !list_browsers().iter().any(|b| b.id.starts_with("zen-")) {
+    if !list_browsers()
+        .expect("list_browsers succeeds on desktop")
+        .iter()
+        .any(|b| b.id.starts_with("zen-"))
+    {
         assert_eq!(
             open_url_with("https://example.com/step-3", "zen-twilight"),
-            Err(OpenError::NotInstalled {
+            Err(BrowserError::NotInstalled {
                 id: "zen-twilight".to_owned(),
             })
         );
@@ -251,7 +259,7 @@ fn spawn_failure_returns_typed_error_when_target_cannot_execute() {
     let err = open_url_with("https://example.com/fail", "helium-default")
         .expect_err("spawning a directory must return SpawnFailed");
     assert!(
-        matches!(err, OpenError::SpawnFailed { ref id, .. } if id == "helium-default"),
+        matches!(err, BrowserError::SpawnFailed { ref id, .. } if id == "helium-default"),
         "expected SpawnFailed for helium-default, got {err:?}"
     );
 }
@@ -312,6 +320,20 @@ mod nsh_tests {
                 "name: string;",
                 "channel: string;",
                 "isDefault?: boolean | null;",
+                "export type BrowserErrorCode =",
+                "\"ERR_NSH_BROWSERS_UNKNOWN_ID\"",
+                "\"ERR_NSH_BROWSERS_NOT_INSTALLED\"",
+                "\"ERR_NSH_BROWSERS_INVALID_URL\"",
+                "\"ERR_NSH_BROWSERS_SPAWN_FAILED\"",
+                "\"ERR_FEATURE_UNAVAILABLE_ON_PLATFORM\"",
+                "\"ERR_ACCESS_DENIED\"",
+                "export type BrowserError = Error & (",
+                "{ code: \"ERR_NSH_BROWSERS_UNKNOWN_ID\"; browserId: string }",
+                "{ code: \"ERR_NSH_BROWSERS_NOT_INSTALLED\"; browserId: string }",
+                "{ code: \"ERR_NSH_BROWSERS_INVALID_URL\" }",
+                "{ code: \"ERR_NSH_BROWSERS_SPAWN_FAILED\"; browserId: string }",
+                "{ code: \"ERR_FEATURE_UNAVAILABLE_ON_PLATFORM\"; platform: string }",
+                "{ code: \"ERR_ACCESS_DENIED\"; permission: string; resource: string }",
                 "export declare function listBrowsers(): (BrowserInfo)[];",
                 "export declare function openUrlWith(url: string, id: string): void;",
             ] {
@@ -321,6 +343,11 @@ mod nsh_tests {
                     desc.declarations
                 );
             }
+            assert!(
+                !desc.declarations.contains("parseBrowserError"),
+                "declarations must not export parseBrowserError:\n{}",
+                desc.declarations
+            );
             assert!(
                 !desc.declarations.contains("path:") && !desc.declarations.contains("path?:"),
                 "declarations must not expose executable path:\n{}",
@@ -376,15 +403,15 @@ mod nsh_tests {
 
     #[test]
     fn js_error_mapping_preserves_all_typed_error_codes() {
-        let unknown = JsError::from(OpenError::UnknownId { id: "nope".to_owned() });
+        let unknown = JsError::from(BrowserError::UnknownId { id: "nope".to_owned() });
         assert_eq!(unknown.code(), Some(ERR_UNKNOWN_ID));
 
-        let not_installed = JsError::from(OpenError::NotInstalled {
+        let not_installed = JsError::from(BrowserError::NotInstalled {
             id: "zen-stable".to_owned(),
         });
         assert_eq!(not_installed.code(), Some(ERR_NOT_INSTALLED));
 
-        let unsupported = JsError::from(OpenError::Unsupported { platform: "web" });
+        let unsupported = JsError::from(BrowserError::Unsupported { platform: "web" });
         assert_eq!(unsupported.code(), Some(codes::UNAVAILABLE));
         match unsupported {
             JsError::Fields(fields) => {
@@ -393,12 +420,12 @@ mod nsh_tests {
             other => panic!("expected JsError::Fields, got {other:?}"),
         }
 
-        let invalid_url = JsError::from(OpenError::InvalidUrl {
+        let invalid_url = JsError::from(BrowserError::InvalidUrl {
             reason: "bad".to_owned(),
         });
         assert_eq!(invalid_url.code(), Some(ERR_INVALID_URL));
 
-        let spawn_failed = JsError::from(OpenError::SpawnFailed {
+        let spawn_failed = JsError::from(BrowserError::SpawnFailed {
             id: "chrome-stable".to_owned(),
             message: "permission denied".to_owned(),
         });
@@ -408,8 +435,8 @@ mod nsh_tests {
     #[test]
     fn nsh_list_browsers_matches_rust_api() {
         let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let rust_list = list_browsers();
-        let nsh_list = Browsers::list_browsers();
+        let rust_list = list_browsers().expect("list_browsers succeeds on desktop");
+        let nsh_list = Browsers::list_browsers().expect("nsh list_browsers succeeds on desktop");
         assert_eq!(nsh_list.len(), rust_list.len());
         for (js, rust) in nsh_list.iter().zip(rust_list.iter()) {
             assert_eq!(js.id, rust.id);
@@ -423,7 +450,7 @@ mod nsh_tests {
 #[test]
 #[ignore = "queries real host OS browser installations"]
 fn live_list_browsers() {
-    let browsers: Vec<BrowserInfo> = list_browsers();
+    let browsers: Vec<BrowserInfo> = list_browsers().expect("list_browsers succeeds on desktop");
     println!(
         "[live_list_browsers] os={} count={}",
         std::env::consts::OS,
@@ -440,7 +467,7 @@ fn live_list_browsers() {
 #[test]
 #[ignore = "launches a real installed browser on the host OS"]
 fn live_open_url_with() {
-    let browsers = list_browsers();
+    let browsers = list_browsers().expect("list_browsers succeeds on desktop");
     println!(
         "[live_open_url_with] os={} discovered={browsers:?}",
         std::env::consts::OS

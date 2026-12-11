@@ -12,10 +12,6 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  NSH_VERSION: v0.8.0
-  NSH_LINUX_ARCHIVE: https://github.com/longbridge/nsh/releases/download/v0.8.0/nsh-linux-x86_64.tar.gz
-  NSH_MACOS_ARM64_ARCHIVE: https://github.com/longbridge/nsh/releases/download/v0.8.0/nsh-macos-arm64.tar.gz
-  NSH_WINDOWS_X64_ARCHIVE: https://github.com/longbridge/nsh/releases/download/v0.8.0/nsh-windows-x86_64.zip
 
 jobs:
   lint:
@@ -99,28 +95,9 @@ jobs:
       - name: GTK 4 (Linux host dependency)
         if: matrix.os == 'ubuntu-24.04'
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
-      - name: Install nsh v0.8.0 (Linux)
-        if: matrix.os == 'ubuntu-24.04'
-        run: |
-          mkdir -p "$HOME/nsh-dist"
-          curl -fsSL "$NSH_LINUX_ARCHIVE" | tar -xz -C "$HOME/nsh-dist"
-          echo "$HOME/nsh-dist/nsh/bin" >> "$GITHUB_PATH"
-      - name: Install nsh v0.8.0 (macOS)
-        if: matrix.os == 'macos-15'
-        run: |
-          mkdir -p "$HOME/nsh-dist"
-          curl -fsSL "$NSH_MACOS_ARM64_ARCHIVE" | tar -xz -C "$HOME/nsh-dist"
-          echo "$HOME/nsh-dist/nsh/bin" >> "$GITHUB_PATH"
-      - name: Install nsh v0.8.0 (Windows)
-        if: matrix.os == 'windows-2022'
-        shell: pwsh
-        run: |
-          $dist = Join-Path $HOME 'nsh-dist'
-          New-Item -ItemType Directory -Force -Path $dist | Out-Null
-          $zip = Join-Path $env:RUNNER_TEMP 'nsh.zip'
-          Invoke-WebRequest -UseBasicParsing -Uri $env:NSH_WINDOWS_X64_ARCHIVE -OutFile $zip
-          Expand-Archive -Path $zip -DestinationPath $dist -Force
-          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $dist 'nsh\bin')
+      - uses: native-shell/setup-nsh@v1
+        with:
+          version: '0.8.0'
       - run: nsh --version
       - name: playground nsh check
         working-directory: examples/playground

@@ -1,5 +1,5 @@
 import { mount, Text, View } from "nsh";
-import { listBrowsers, openUrlWith } from "nsh-browsers";
+import { listBrowsers, openUrlWith, type BrowserError, type BrowserInfo } from "nsh-browsers";
 
 interface DeniedCapture {
   allowed: boolean;
@@ -13,18 +13,31 @@ function captureDenied(fn: () => void): DeniedCapture {
     fn();
     return { allowed: true, code: null, permission: null, resource: null };
   } catch (error) {
-    const err = error as { code?: unknown; permission?: unknown; resource?: unknown };
+    const err = error as BrowserError;
+    if (err.code === "ERR_ACCESS_DENIED") {
+      return {
+        allowed: false,
+        code: err.code,
+        permission: err.permission,
+        resource: err.resource,
+      };
+    }
     return {
       allowed: false,
-      code: typeof err?.code === "string" ? err.code : "ERROR",
-      permission: typeof err?.permission === "string" ? err.permission : null,
-      resource: typeof err?.resource === "string" ? err.resource : null,
+      code: err.code,
+      permission: null,
+      resource: null,
     };
   }
 }
 
 export function DeniedCapApp() {
-  const browsers = listBrowsers();
+  let browsers: BrowserInfo[] = [];
+  try {
+    browsers = listBrowsers();
+  } catch {
+    browsers = [];
+  }
   const openCapture = captureDenied(() => openUrlWith("https://example.com", "chrome-stable"));
   const openStatus = openCapture.allowed ? "ALLOWED" : (openCapture.code ?? "ERROR");
 

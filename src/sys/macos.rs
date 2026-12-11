@@ -29,7 +29,7 @@ mod imp {
     use objc2_app_kit::NSWorkspace;
     use objc2_foundation::{NSString, NSURL};
 
-    use crate::OpenError;
+    use crate::BrowserError;
     use crate::catalog::BrowserKind;
 
     use super::extract_app_bundle;
@@ -40,9 +40,9 @@ mod imp {
         webbrowser::Browser::Safari.exists()
     }
 
-    pub(crate) fn open_safari(id: &str, url: &str) -> Result<(), OpenError> {
+    pub(crate) fn open_safari(id: &str, url: &str) -> Result<(), BrowserError> {
         if !safari_installed() {
-            return Err(OpenError::NotInstalled { id: id.to_owned() });
+            return Err(BrowserError::NotInstalled { id: id.to_owned() });
         }
         open_via_webbrowser(id, webbrowser::Browser::Safari, url)
     }
@@ -85,7 +85,7 @@ mod imp {
         browser: BrowserKind,
         location: &BrowserLocation,
         url: &str,
-    ) -> Result<(), OpenError> {
+    ) -> Result<(), BrowserError> {
         if let Some(wb_browser) = webbrowser_variant(browser, location) {
             return open_via_webbrowser(id, wb_browser, url);
         }
@@ -109,7 +109,7 @@ mod imp {
             } else {
                 stderr
             };
-            return Err(OpenError::SpawnFailed {
+            return Err(BrowserError::SpawnFailed {
                 id: id.to_owned(),
                 message,
             });
@@ -137,15 +137,15 @@ mod imp {
         }
     }
 
-    fn open_via_webbrowser(id: &str, browser: webbrowser::Browser, url: &str) -> Result<(), OpenError> {
+    fn open_via_webbrowser(id: &str, browser: webbrowser::Browser, url: &str) -> Result<(), BrowserError> {
         webbrowser::open_browser(browser, url).map_err(|err| map_io_error(id, err))
     }
 
-    fn map_io_error(id: &str, err: std::io::Error) -> OpenError {
+    fn map_io_error(id: &str, err: std::io::Error) -> BrowserError {
         if err.kind() == ErrorKind::NotFound {
-            OpenError::NotInstalled { id: id.to_owned() }
+            BrowserError::NotInstalled { id: id.to_owned() }
         } else {
-            OpenError::SpawnFailed {
+            BrowserError::SpawnFailed {
                 id: id.to_owned(),
                 message: err.to_string(),
             }

@@ -10,9 +10,12 @@
 //!   and checks `capabilities.openUrl` (`ERR_ACCESS_DENIED` with
 //!   `permission: "openUrl"` when omitted or not granting the URL's scheme).
 
+use std::ops::Deref;
+
+use nsh_core::element::{JsHost, JsIn, JsOwned, JsValue, PropError, TsTypes};
 use nsh_core::prelude::*;
 
-use crate::OpenError;
+use crate::BrowserError;
 
 /// JS error code returned when `openUrlWith` receives an unrecognized browser ID.
 pub const ERR_UNKNOWN_ID: &str = "ERR_NSH_BROWSERS_UNKNOWN_ID";
@@ -50,19 +53,73 @@ impl From<crate::BrowserInfo> for BrowserInfo {
     }
 }
 
-impl From<OpenError> for JsError {
-    fn from(err: OpenError) -> Self {
+/// Transparent list wrapper returned by [`Browsers::list_browsers`] so generated
+/// `nsh-browsers.d.ts` declarations also export [`BrowserErrorCode`] and [`BrowserError`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrowserList(pub Vec<BrowserInfo>);
+
+impl Deref for BrowserList {
+    type Target = [BrowserInfo];
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl JsValue for BrowserList {
+    fn ts_type(types: &mut TsTypes) -> String {
+        types.declare("BrowserErrorCode", |_| {
+            concat!(
+                "/** Machine-readable error codes thrown by `listBrowsers` and `openUrlWith`. */\n",
+                "export type BrowserErrorCode =\n",
+                "  | \"ERR_NSH_BROWSERS_UNKNOWN_ID\"\n",
+                "  | \"ERR_NSH_BROWSERS_NOT_INSTALLED\"\n",
+                "  | \"ERR_NSH_BROWSERS_INVALID_URL\"\n",
+                "  | \"ERR_NSH_BROWSERS_SPAWN_FAILED\"\n",
+                "  | \"ERR_FEATURE_UNAVAILABLE_ON_PLATFORM\"\n",
+                "  | \"ERR_ACCESS_DENIED\";",
+            )
+            .to_owned()
+        });
+        types.declare("BrowserError", |_| {
+            concat!(
+                "/** Structured error thrown by `listBrowsers` and `openUrlWith`. */\n",
+                "export type BrowserError = Error & (\n",
+                "  | { code: \"ERR_NSH_BROWSERS_UNKNOWN_ID\"; browserId: string }\n",
+                "  | { code: \"ERR_NSH_BROWSERS_NOT_INSTALLED\"; browserId: string }\n",
+                "  | { code: \"ERR_NSH_BROWSERS_INVALID_URL\" }\n",
+                "  | { code: \"ERR_NSH_BROWSERS_SPAWN_FAILED\"; browserId: string }\n",
+                "  | { code: \"ERR_FEATURE_UNAVAILABLE_ON_PLATFORM\"; platform: string }\n",
+                "  | { code: \"ERR_ACCESS_DENIED\"; permission: string; resource: string }\n",
+                ");",
+            )
+            .to_owned()
+        });
+        Vec::<BrowserInfo>::ts_type(types)
+    }
+
+    fn from_js(value: JsIn<'_>) -> Result<Self, PropError> {
+        Vec::<BrowserInfo>::from_js(value).map(Self)
+    }
+
+    fn to_js<'a>(&self, host: &'a dyn JsHost) -> Result<JsOwned<'a>, PropError> {
+        self.0.to_js(host)
+    }
+}
+
+impl From<BrowserError> for JsError {
+    fn from(err: BrowserError) -> Self {
         let message = err.to_string();
         match err {
-            OpenError::UnknownId { id } => JsError::Error(message).with_code(ERR_UNKNOWN_ID).with("browserId", id),
-            OpenError::NotInstalled { id } => JsError::Error(message)
+            BrowserError::UnknownId { id } => JsError::Error(message).with_code(ERR_UNKNOWN_ID).with("browserId", id),
+            BrowserError::NotInstalled { id } => JsError::Error(message)
                 .with_code(ERR_NOT_INSTALLED)
                 .with("browserId", id),
-            OpenError::Unsupported { platform } => JsError::Error(message)
+            BrowserError::Unsupported { platform } => JsError::Error(message)
                 .with_code(nsh_core::element::codes::UNAVAILABLE)
                 .with("platform", platform),
-            OpenError::InvalidUrl { .. } => JsError::Type(message).with_code(ERR_INVALID_URL),
-            OpenError::SpawnFailed { id, .. } => JsError::Error(message)
+            BrowserError::InvalidUrl { .. } => JsError::Type(message).with_code(ERR_INVALID_URL),
+            BrowserError::SpawnFailed { id, .. } => JsError::Error(message)
                 .with_code(ERR_SPAWN_FAILED)
                 .with("browserId", id),
         }
@@ -75,9 +132,11 @@ pub struct Browsers;
 
 #[module(flat)]
 impl Browsers {
-    /// Lists the installed web browsers on this machine, or `[]` on non-desktop platforms.
-    pub fn list_browsers() -> Vec<BrowserInfo> {
-        crate::list_browsers().into_iter().map(BrowserInfo::from).collect()
+    /// Lists the installed web browsers on desktop platforms; throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` on non-desktop platforms.
+    pub fn list_browsers() -> Result<BrowserList, JsError> {
+        crate::list_browsers()
+            .map(|browsers| BrowserList(browsers.into_iter().map(BrowserInfo::from).collect()))
+            .map_err(JsError::from)
     }
 
     /// Opens `url` in the installed browser identified by `id` (requires `capabilities.openUrl`).

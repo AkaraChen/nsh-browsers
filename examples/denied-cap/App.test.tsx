@@ -1,36 +1,31 @@
 import { expect, open, test } from "nsh/test";
 import os from "os";
-import { listBrowsers, openUrlWith } from "nsh-browsers";
-
-interface AccessDeniedError {
-  code?: string;
-  permission?: string;
-  resource?: string;
-  message?: string;
-}
+import { listBrowsers, openUrlWith, type BrowserError } from "nsh-browsers";
 
 test("listBrowsers succeeds without capabilities while openUrlWith rejects with ERR_ACCESS_DENIED", () => {
   const browsers = listBrowsers();
   expect(Array.isArray(browsers)).toBe(true);
 
-  let caught: AccessDeniedError | undefined;
+  let caught: BrowserError | undefined;
   try {
     openUrlWith("https://example.com", "chrome-stable");
   } catch (error) {
-    caught = error as AccessDeniedError;
+    caught = error as BrowserError;
   }
 
   expect(caught).toBeDefined();
   expect(caught!.code).toBe("ERR_ACCESS_DENIED");
-  expect(caught!.permission).toBe("openUrl");
-  expect(caught!.resource).toBe("https://example.com");
-  expect((caught!.message ?? "").includes("openUrl")).toBe(true);
+  if (caught!.code === "ERR_ACCESS_DENIED") {
+    expect(caught!.permission).toBe("openUrl");
+    expect(caught!.resource).toBe("https://example.com");
+  }
+  expect(caught!.message.includes("openUrl")).toBe(true);
 
-  let invalidUrlError: AccessDeniedError | undefined;
+  let invalidUrlError: BrowserError | undefined;
   try {
     openUrlWith("javascript:alert(1)", "chrome-stable");
   } catch (error) {
-    invalidUrlError = error as AccessDeniedError;
+    invalidUrlError = error as BrowserError;
   }
   expect(invalidUrlError).toBeDefined();
   expect(invalidUrlError!.code).toBe("ERR_NSH_BROWSERS_INVALID_URL");
