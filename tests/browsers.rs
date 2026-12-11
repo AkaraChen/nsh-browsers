@@ -453,9 +453,9 @@ fn live_open_url_with() {
             .cloned()
             .unwrap_or_else(|| panic!("requested NSH_BROWSERS_TEST_ID={wanted} not in {browsers:?}"))
     } else {
-        // Fresh Chrome profiles on CI runners display a blocking First Run dialog before
-        // loading CLI URLs; prefer non-blocking browsers first when available.
-        let preference = ["firefox-stable", "safari-stable", "edge-stable", "chrome-stable"];
+        // Prefer browsers that load LaunchServices/CLI URLs without a blocking first-run modal
+        // on fresh CI runners (`safari-stable` on macOS; `firefox-stable` on Linux/Windows).
+        let preference = ["safari-stable", "firefox-stable", "edge-stable", "chrome-stable"];
         preference
             .iter()
             .find_map(|id| browsers.iter().find(|b| b.id == *id))
@@ -470,13 +470,14 @@ fn live_open_url_with() {
     let (tx, rx) = mpsc::channel::<String>();
 
     std::thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(25);
+        let deadline = Instant::now() + Duration::from_secs(50);
         let _ = listener.set_nonblocking(true);
         while Instant::now() < deadline {
             match listener.accept() {
                 Ok((mut stream, addr)) => {
                     let mut buf = [0_u8; 4096];
-                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
                     let n = stream.read(&mut buf).unwrap_or(0);
                     let req = String::from_utf8_lossy(&buf[..n]).into_owned();
                     let body = "<html><body><h1>nsh-browsers smoke OK</h1></body></html>";
@@ -486,8 +487,10 @@ fn live_open_url_with() {
                         body
                     );
                     let _ = stream.write_all(resp.as_bytes());
-                    let _ = tx.send(format!("peer={addr}\n{req}"));
-                    break;
+                    if n > 0 {
+                        let _ = tx.send(format!("peer={addr}\n{req}"));
+                        break;
+                    }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     std::thread::sleep(Duration::from_millis(50));
@@ -505,7 +508,7 @@ fn live_open_url_with() {
     println!("[live_open_url_with] open_url_with returned: {result:?}");
     assert_eq!(result, Ok(()));
 
-    let received = rx.recv_timeout(Duration::from_secs(20));
+    let received = rx.recv_timeout(Duration::from_secs(45));
     println!("[live_open_url_with] local HTTP server observation: {received:?}");
 
     #[cfg(unix)]
@@ -522,7 +525,7 @@ fn live_open_url_with() {
                     || lower.contains("brave")
                     || lower.contains("nsh-browsers-smoke")
             })
-            .take(12)
+            .take(25)
             .map(str::to_owned)
             .collect();
         println!("[live_open_url_with] matching processes: {lines:#?}");
