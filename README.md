@@ -1,19 +1,21 @@
 # nsh-browsers
 
-Cross-platform installed browser enumeration and targeted URL launching for [Native Shell](https://nsh.dev) apps in Rust and TSX.
+Cross-platform installed browser enumeration and targeted URL launching for [Native Shell](https://nsh.dev) apps and Rust applications.
 
-Built for [eta#1386](https://github.com/0xfe-project/eta/issues/1386) on top of:
+## Features
 
-- [`browser-locations-core`](https://crates.io/crates/browser-locations-core/2.0.0) `2.0.0` (browser executable discovery across macOS, Windows, and Linux)
-- [`webbrowser`](https://github.com/amodm/webbrowser-rs) (`1.2.x`, Safari probing and named macOS launches for Chrome Stable, Firefox Stable, Opera Stable, and Safari)
-
-## Targeted `nsh-core` Version
-
-`nsh-browsers` targets **`nsh-core` `0.8`** (`"nsh": ">=0.8"` in [`nsh.json`](nsh.json)), matching `nsh` `0.8.0` and `eta`'s `apps/client/nsh.lock` (`nsh-extra` `0.8.0`). All required `nsh-core` APIs (`#[native_module]`, `#[module(flat)]`, `#[derive(JsObject)]`, `System`, `Access::allows_open_url`, `nsh_core::open_url`, `JsError`, `codes::UNAVAILABLE`) are present in `0.8` with no dependency conflict with `browser-locations-core` `2.0.0` or `webbrowser`.
+- **Installed browser discovery**: Enumerates 29 canonical browser/channel entries across macOS, Windows, and Linux (including Snap, Flatpak, and AppImage installations) using [`browser-locations-core`](https://crates.io/crates/browser-locations-core) and [`webbrowser`](https://crates.io/crates/webbrowser).
+- **Privacy-preserving identifiers**: Returns only `{ id, name, channel, isDefault }` without exposing local executable filesystem paths.
+- **Targeted URL launching**: Re-resolves the requested browser on every launch, falls back within the same browser family on channel changes, and never silently falls back to the OS default browser.
+- **Truthful `isDefault` detection**: Queries the OS HTTPS default handler natively on macOS, Windows, and Linux and reports `null` (`None` in Rust) rather than guessing when unavailable.
+- **Capability-gated & validated**: Validates URLs and enforces Native Shell's `capabilities.openUrl` permission before launching.
+- **Dual Rust + TSX support**: Use as a Native Shell module (`nsh-core` `0.8`, `"nsh": ">=0.8"`) or as a standalone pure Rust crate (`default-features = false`).
 
 ## Installation
 
-### Native Shell TSX app
+### Native Shell (TSX)
+
+Add `nsh-browsers` to your `nsh.json`:
 
 ```json
 {
@@ -26,13 +28,13 @@ Built for [eta#1386](https://github.com/0xfe-project/eta/issues/1386) on top of:
 }
 ```
 
-Or install from Git during development:
+Or add it via the Native Shell CLI:
 
 ```sh
 nsh add github:AkaraChen/nsh-browsers
 ```
 
-If your app declares `"capabilities"` in `nsh.json`, grant the URL schemes `openUrlWith` may launch:
+If your app declares `"capabilities"` in `nsh.json`, grant the URL schemes `openUrlWith` is allowed to launch:
 
 ```json
 {
@@ -42,18 +44,34 @@ If your app declares `"capabilities"` in `nsh.json`, grant the URL schemes `open
 }
 ```
 
-### Pure Rust crate (without NSH bindings)
+`nsh-browsers` requires Native Shell `0.8` or newer (`"nsh": ">=0.8"` in [`nsh.json`](nsh.json)).
+
+### Rust (`crates.io`)
+
+To use `nsh-browsers` as a pure Rust library without Native Shell bindings, disable default features:
 
 ```toml
 [dependencies]
-nsh-browsers = { git = "https://github.com/AkaraChen/nsh-browsers", default-features = false }
+nsh-browsers = { version = "0.1", default-features = false }
 ```
 
-Keep default features enabled (`features = ["nsh"]`) to register `#[native_module("nsh-browsers")]` for Native Shell apps.
+```rust
+use nsh_browsers::{list_browsers, open_url_with};
+
+fn main() -> Result<(), nsh_browsers::BrowserError> {
+    for browser in list_browsers()? {
+        println!("{} ({}) default={:?}", browser.name, browser.id, browser.is_default);
+    }
+    open_url_with("https://example.com", "firefox-stable")?;
+    Ok(())
+}
+```
+
+Keep default features enabled (`features = ["nsh"]`) to register `#[native_module("nsh-browsers")]` in Native Shell apps.
 
 ## JS / TSX API
 
-`nsh-browsers` exposes **exactly two entry points** and no extra module functions:
+`nsh-browsers` exposes **exactly two entry points**:
 
 ```ts
 export interface BrowserInfo {
@@ -84,7 +102,7 @@ export type BrowserError = Error & (
   | { code: "ERR_ACCESS_DENIED"; permission: string; resource: string }
 );
 
-export declare function listBrowsers(): (BrowserInfo)[];
+export declare function listBrowsers(): BrowserInfo[];
 export declare function openUrlWith(url: string, id: string): void;
 ```
 
@@ -108,12 +126,12 @@ try {
 }
 ```
 
-### Capability Model
+## Capability Model
 
 - `listBrowsers()` requires **no capability** because it never includes executable filesystem paths in `BrowserInfo`. On desktop platforms it returns `[]` only when 0 supported browsers are installed; on non-desktop platforms it throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` with `platform`.
 - `openUrlWith(url, id)` validates `url` first (`ERR_NSH_BROWSERS_INVALID_URL` on malformed or disallowed schemes such as `javascript:`, `data:`, `blob:`, `file:`, `about:`, `asset:`, `vbscript:`, or single-letter Windows drive paths like `C:\...`), then enforces `capabilities.openUrl` (`ERR_ACCESS_DENIED` with `permission: "openUrl"` and `resource: url` when ungranted).
 
-### Typed Error Codes
+## Typed Error Codes
 
 | Rust `BrowserError` | JS `err.code` | Extra JS fields | When thrown |
 |---|---|---|---|
@@ -124,7 +142,7 @@ try {
 | `BrowserError::SpawnFailed` | `ERR_NSH_BROWSERS_SPAWN_FAILED` | `browserId` | Browser executable was located, but launching/spawning it failed. |
 | — (`sys.access`) | `ERR_ACCESS_DENIED` | `permission: "openUrl"`, `resource` | App declares `capabilities` in `nsh.json` without granting `openUrl` for the URL's scheme. |
 
-## ID Resolution & Channel-Change Rule
+## ID Resolution & Channel Fallback
 
 - `BrowserInfo` intentionally omits the executable path. Callers persist only `id` (e.g. `"chrome-beta"` or `"zen-twilight"`).
 - Every `openUrlWith(url, id)` call resolves the executable path **freshly from the system** (never from a cached path):
@@ -133,9 +151,9 @@ try {
   3. If no channel of that browser family is installed, return `NotInstalled` (`ERR_NSH_BROWSERS_NOT_INSTALLED`). `nsh-browsers` **never falls back silently** to a different browser or the OS default browser.
 - `BROWSER_LOCATIONS_<BROWSER>_<CHANNEL>_PATH` overrides from `browser-locations-core` are honored on every lookup.
 
-## Opening Mechanisms & Complete Browser ID Reference
+## Opening Mechanisms & Supported Browsers
 
-Because `webbrowser` (`1.2.x`) only supports named browsers (`Default`, `Firefox`, `InternetExplorer`, `Chrome`, `Opera`, `Safari`, `WebPositive`) on **macOS** and returns `ErrorKind::NotFound` for every variant other than `Browser::Default` on **Windows** and **Linux**, `nsh-browsers` uses the following explicit launch mechanism per browser ID:
+Because `webbrowser` (`1.2.x`) only supports named browsers (`Default`, `Firefox`, `InternetExplorer`, `Chrome`, `Opera`, `Safari`, `WebPositive`) on **macOS** and returns `ErrorKind::NotFound` for every variant other than `Browser::Default` on **Windows** and **Linux**, `nsh-browsers` uses the following launch mechanism per browser ID:
 
 - **macOS `webbrowser`**: `webbrowser::open_browser(Browser::..., url)` when the channel is `stable` and not overridden by `BROWSER_LOCATIONS_*` (`safari-stable`, `chrome-stable`, `firefox-stable`, `opera-stable`). If a `chrome-stable`/`firefox-stable`/`opera-stable` lookup falls back to a non-stable channel or uses an `Override` path, it instead uses the `.app` bundle or override path directly.
 - **macOS `open -a`**: extracts the enclosing `.app` bundle path from `location.path` and runs `/usr/bin/open -a <bundle> <url>` so the browser activates properly as a macOS app (falls back to direct process spawn only if a `BROWSER_LOCATIONS_*` override points outside a `.app` bundle).
@@ -185,7 +203,7 @@ Because `webbrowser` (`1.2.x`) only supports named browsers (`Default`, `Firefox
 | **Android** | Throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "android"`) | Throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "android"`) | N/A |
 | **OpenHarmony (`ohos`)** | Throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "ohos"`) | Throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "ohos"`) | N/A |
 
-## `isDefault` Truthfulness & Per-Platform Limitations
+## `isDefault` Behavior & Per-Platform Limitations
 
 `isDefault` is reported as `Option<bool>` (`boolean | null` in JS) and is **never guessed**: if an OS cannot reliably identify the HTTPS default handler, `isDefault` is `None` / `null` on every entry.
 
