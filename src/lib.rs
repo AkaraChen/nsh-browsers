@@ -11,8 +11,8 @@
 //!   call and opens `url` in that browser (never silently falling back to the OS
 //!   default browser).
 //!
-//! On non-desktop platforms (`wasm32`, iOS, Android, OpenHarmony), [`list_browsers`]
-//! returns an empty vector and [`open_url_with`] returns [`OpenError::Unsupported`]
+//! On non-desktop platforms (`wasm32`, iOS, Android, OpenHarmony), both
+//! [`list_browsers`] and [`open_url_with`] return [`BrowserError::Unsupported`]
 //! (`ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` in JS) so apps can fall back to `openUrl`.
 
 #![deny(missing_docs)]
@@ -56,9 +56,9 @@ pub struct BrowserInfo {
     pub is_default: Option<bool>,
 }
 
-/// Errors returned by [`open_url_with`].
+/// Errors returned by [`list_browsers`] and [`open_url_with`].
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
-pub enum OpenError {
+pub enum BrowserError {
     /// The supplied browser `id` is not one of the known canonical browser identifiers.
     #[error("unknown browser id `{id}`")]
     UnknownId {
@@ -72,7 +72,7 @@ pub enum OpenError {
         id: String,
     },
     /// Enumerating or launching named browsers is unsupported on this platform.
-    #[error("named browser launching is unsupported on platform `{platform}`")]
+    #[error("named browser enumeration and launching are unsupported on platform `{platform}`")]
     Unsupported {
         /// Standardized platform identifier (`"web"`, `"ios"`, `"android"`, `"ohos"`, etc.).
         platform: &'static str,
@@ -95,9 +95,9 @@ pub enum OpenError {
 
 /// Lists the web browsers currently installed on this machine.
 ///
-/// Returns an empty list on non-desktop platforms (`wasm32`, iOS, Android, OpenHarmony).
-#[must_use]
-pub fn list_browsers() -> Vec<BrowserInfo> {
+/// Returns `Ok(vec![])` on desktop platforms when no supported browsers are installed,
+/// and [`BrowserError::Unsupported`] on non-desktop platforms (`wasm32`, iOS, Android, OpenHarmony).
+pub fn list_browsers() -> Result<Vec<BrowserInfo>, BrowserError> {
     sys::list_browsers()
 }
 
@@ -106,6 +106,6 @@ pub fn list_browsers() -> Vec<BrowserInfo> {
 /// Resolves the browser executable path freshly on every call (`locate_browser` for the
 /// exact channel, falling back via `locate_any_stable` within the same browser family if
 /// that channel was replaced). Never silently falls back to the system default browser.
-pub fn open_url_with(url: &str, id: &str) -> Result<(), OpenError> {
+pub fn open_url_with(url: &str, id: &str) -> Result<(), BrowserError> {
     sys::open_url_with(url, id)
 }

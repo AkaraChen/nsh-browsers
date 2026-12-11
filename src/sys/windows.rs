@@ -48,7 +48,7 @@ mod imp {
 
     use browser_locations_core::BrowserLocation;
 
-    use crate::OpenError;
+    use crate::BrowserError;
     use crate::catalog::BrowserKind;
 
     use super::windows_paths_match;
@@ -112,7 +112,7 @@ mod imp {
         windows_paths_match(&resolved_default, &resolved_candidate, browser == BrowserKind::Opera)
     }
 
-    pub(crate) fn open_location(id: &str, location: &BrowserLocation, url: &str) -> Result<(), OpenError> {
+    pub(crate) fn open_location(id: &str, location: &BrowserLocation, url: &str) -> Result<(), BrowserError> {
         Command::new(&location.path)
             .arg(url)
             .stdin(Stdio::null())
@@ -122,9 +122,9 @@ mod imp {
             .map(|_| ())
             .map_err(|err| {
                 if err.kind() == ErrorKind::NotFound {
-                    OpenError::NotInstalled { id: id.to_owned() }
+                    BrowserError::NotInstalled { id: id.to_owned() }
                 } else {
-                    OpenError::SpawnFailed {
+                    BrowserError::SpawnFailed {
                         id: id.to_owned(),
                         message: err.to_string(),
                     }

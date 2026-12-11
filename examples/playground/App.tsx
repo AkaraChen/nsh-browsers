@@ -1,10 +1,17 @@
 import { mount, platform, Scroll, signal, Text, View } from "nsh";
 import os from "os";
-import { listBrowsers, openUrlWith } from "nsh-browsers";
+import { listBrowsers, openUrlWith, type BrowserError, type BrowserInfo } from "nsh-browsers";
 
 export function Playground() {
-  const browsers = listBrowsers();
-  const status = signal("Ready");
+  let browsers: BrowserInfo[] = [];
+  let initialStatus = "Ready";
+  try {
+    browsers = listBrowsers();
+  } catch (error) {
+    const err = error as BrowserError;
+    initialStatus = `${err.code}: ${err.message}`;
+  }
+  const status = signal(initialStatus);
   const runtimePlatform = platform.os === "web" || os.arch() === "wasm32" ? "web" : os.platform();
   const snapshot = {
     platform: runtimePlatform,
@@ -18,10 +25,8 @@ export function Playground() {
       openUrlWith("https://example.com", id);
       status.set(`Opened https://example.com in ${id}`);
     } catch (error) {
-      const err = error as { code?: unknown; message?: unknown };
-      const code = typeof err?.code === "string" ? err.code : "ERROR";
-      const message = typeof err?.message === "string" ? err.message : String(error);
-      status.set(`${code}: ${message}`);
+      const err = error as BrowserError;
+      status.set(`${err.code}: ${err.message}`);
     }
   }
 

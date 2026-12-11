@@ -67,7 +67,24 @@ export interface BrowserInfo {
   isDefault?: boolean | null;
 }
 
-export declare function listBrowsers(): BrowserInfo[];
+export type BrowserErrorCode =
+  | "ERR_NSH_BROWSERS_UNKNOWN_ID"
+  | "ERR_NSH_BROWSERS_NOT_INSTALLED"
+  | "ERR_NSH_BROWSERS_INVALID_URL"
+  | "ERR_NSH_BROWSERS_SPAWN_FAILED"
+  | "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM"
+  | "ERR_ACCESS_DENIED";
+
+export type BrowserError = Error & (
+  | { code: "ERR_NSH_BROWSERS_UNKNOWN_ID"; browserId: string }
+  | { code: "ERR_NSH_BROWSERS_NOT_INSTALLED"; browserId: string }
+  | { code: "ERR_NSH_BROWSERS_INVALID_URL" }
+  | { code: "ERR_NSH_BROWSERS_SPAWN_FAILED"; browserId: string }
+  | { code: "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM"; platform: string }
+  | { code: "ERR_ACCESS_DENIED"; permission: string; resource: string }
+);
+
+export declare function listBrowsers(): (BrowserInfo)[];
 export declare function openUrlWith(url: string, id: string): void;
 ```
 
@@ -75,17 +92,16 @@ Example usage:
 
 ```tsx
 import { openUrl } from "nsh/device";
-import { listBrowsers, openUrlWith } from "nsh-browsers";
-
-const browsers = listBrowsers();
-for (const browser of browsers) {
-  console.log(browser.id, browser.name, browser.channel, browser.isDefault);
-}
+import { listBrowsers, openUrlWith, type BrowserError } from "nsh-browsers";
 
 try {
+  const browsers = listBrowsers();
+  for (const browser of browsers) {
+    console.log(browser.id, browser.name, browser.channel, browser.isDefault);
+  }
   openUrlWith("https://example.com", "zen-stable");
 } catch (error) {
-  const err = error as { code?: string };
+  const err = error as BrowserError;
   if (err.code === "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM") {
     await openUrl("https://example.com");
   }
@@ -94,18 +110,18 @@ try {
 
 ### Capability Model
 
-- `listBrowsers()` requires **no capability** because it never includes executable filesystem paths in `BrowserInfo`.
+- `listBrowsers()` requires **no capability** because it never includes executable filesystem paths in `BrowserInfo`. On desktop platforms it returns `[]` only when 0 supported browsers are installed; on non-desktop platforms it throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` with `platform`.
 - `openUrlWith(url, id)` validates `url` first (`ERR_NSH_BROWSERS_INVALID_URL` on malformed or disallowed schemes such as `javascript:`, `data:`, `blob:`, `file:`, `about:`, `asset:`, `vbscript:`, or single-letter Windows drive paths like `C:\...`), then enforces `capabilities.openUrl` (`ERR_ACCESS_DENIED` with `permission: "openUrl"` and `resource: url` when ungranted).
 
 ### Typed Error Codes
 
-| Rust `OpenError` | JS `err.code` | Extra JS fields | When thrown |
+| Rust `BrowserError` | JS `err.code` | Extra JS fields | When thrown |
 |---|---|---|---|
-| `OpenError::UnknownId` | `ERR_NSH_BROWSERS_UNKNOWN_ID` | `browserId` | `id` is not one of the 29 canonical browser IDs. |
-| `OpenError::NotInstalled` | `ERR_NSH_BROWSERS_NOT_INSTALLED` | `browserId` | Neither the requested channel nor any stable fallback of that browser family is installed. |
-| `OpenError::Unsupported` | `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` | `platform` | Called on Web (`"web"`), iOS (`"ios"`), Android (`"android"`), OpenHarmony (`"ohos"`), or another non-desktop target. |
-| `OpenError::InvalidUrl` | `ERR_NSH_BROWSERS_INVALID_URL` (`TypeError`) | — | Empty, oversized (`> 16 KiB`), contains whitespace/control chars, invalid scheme, missing host for `http`/`https`, or refused scheme. |
-| `OpenError::SpawnFailed` | `ERR_NSH_BROWSERS_SPAWN_FAILED` | `browserId` | Browser executable was located, but launching/spawning it failed. |
+| `BrowserError::UnknownId` | `ERR_NSH_BROWSERS_UNKNOWN_ID` | `browserId` | `id` is not one of the 29 canonical browser IDs. |
+| `BrowserError::NotInstalled` | `ERR_NSH_BROWSERS_NOT_INSTALLED` | `browserId` | Neither the requested channel nor any stable fallback of that browser family is installed. |
+| `BrowserError::Unsupported` | `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` | `platform` | `listBrowsers()` or `openUrlWith()` called on Web (`"web"`), iOS (`"ios"`), Android (`"android"`), OpenHarmony (`"ohos"`), or another non-desktop target. |
+| `BrowserError::InvalidUrl` | `ERR_NSH_BROWSERS_INVALID_URL` (`TypeError`) | — | Empty, oversized (`> 16 KiB`), contains whitespace/control chars, invalid scheme, missing host for `http`/`https`, or refused scheme. |
+| `BrowserError::SpawnFailed` | `ERR_NSH_BROWSERS_SPAWN_FAILED` | `browserId` | Browser executable was located, but launching/spawning it failed. |
 | — (`sys.access`) | `ERR_ACCESS_DENIED` | `permission: "openUrl"`, `resource` | App declares `capabilities` in `nsh.json` without granting `openUrl` for the URL's scheme. |
 
 ## ID Resolution & Channel-Change Rule
@@ -164,10 +180,10 @@ Because `webbrowser` (`1.2.x`) only supports named browsers (`Default`, `Firefox
 | **macOS** | Discovers installed browsers (`browser-locations-core` + `Safari` via `webbrowser`) | `webbrowser` for Safari / Chrome Stable / Firefox Stable / Opera Stable; `open -a <bundle> <url>` for all others | `NSWorkspace.URLForApplicationToOpenURL("https://example.com")` (truthful `boolean \| null`) |
 | **Windows** | Discovers installed browsers (`browser-locations-core`) | Spawns resolved `.exe` path with URL argument | `AssocQueryStringW` (`ASSOCSTR_EXECUTABLE` for `https`) (truthful `boolean \| null`) |
 | **Linux** (excluding `ohos`) | Discovers installed browsers (`browser-locations-core`, incl. Snap, Flatpak & AppImage) | Spawns resolved binary / wrapper path with URL argument | `xdg-mime query default x-scheme-handler/https` + `.desktop` `Exec=` canonical path match (truthful `boolean \| null`) |
-| **Web (`wasm32`)** | `[]` | Rejects with `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "web"`) | N/A |
-| **iOS** | `[]` | Rejects with `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "ios"`) | N/A |
-| **Android** | `[]` | Rejects with `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "android"`) | N/A |
-| **OpenHarmony (`ohos`)** | `[]` | Rejects with `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "ohos"`) | N/A |
+| **Web (`wasm32`)** | Throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "web"`) | Throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "web"`) | N/A |
+| **iOS** | Throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "ios"`) | Throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "ios"`) | N/A |
+| **Android** | Throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "android"`) | Throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "android"`) | N/A |
+| **OpenHarmony (`ohos`)** | Throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "ohos"`) | Throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "ohos"`) | N/A |
 
 ## `isDefault` Truthfulness & Per-Platform Limitations
 

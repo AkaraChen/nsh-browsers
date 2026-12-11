@@ -25,12 +25,12 @@ use desktop as active;
 )))]
 use unsupported as active;
 
-use crate::{BrowserInfo, OpenError};
+use crate::{BrowserError, BrowserInfo};
 
-pub(crate) fn list_browsers() -> Vec<BrowserInfo> {
+pub(crate) fn list_browsers() -> Result<Vec<BrowserInfo>, BrowserError> {
     active::list_browsers()
 }
 
-pub(crate) fn open_url_with(url: &str, id: &str) -> Result<(), OpenError> {
+pub(crate) fn open_url_with(url: &str, id: &str) -> Result<(), BrowserError> {
     active::open_url_with(url, id)
 }
