@@ -1,0 +1,36 @@
+//! Platform dispatch and cross-platform parsing/normalization helpers.
+
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    all(target_os = "linux", not(target_env = "ohos"))
+))]
+pub(crate) mod desktop;
+
+pub(crate) mod linux;
+pub(crate) mod macos;
+pub(crate) mod unsupported;
+pub(crate) mod windows;
+
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    all(target_os = "linux", not(target_env = "ohos"))
+))]
+use desktop as active;
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "windows",
+    all(target_os = "linux", not(target_env = "ohos"))
+)))]
+use unsupported as active;
+
+use crate::{BrowserInfo, OpenError};
+
+pub(crate) fn list_browsers() -> Vec<BrowserInfo> {
+    active::list_browsers()
+}
+
+pub(crate) fn open_url_with(url: &str, id: &str) -> Result<(), OpenError> {
+    active::open_url_with(url, id)
+}

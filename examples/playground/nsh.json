@@ -1,0 +1,9 @@
+{
+  "name": "nsh-browsers-playground",
+  "id": "dev.akarachen.nshbrowsers.playground",
+  "version": "0.1.0",
+  "build": 1,
+  "dependencies": {
+    "nsh-browsers": { "path": "../.." }
+  }
+}

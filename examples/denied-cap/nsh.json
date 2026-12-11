@@ -1,0 +1,10 @@
+{
+  "name": "nsh-browsers-denied-cap",
+  "id": "dev.akarachen.nshbrowsers.deniedcap",
+  "version": "0.1.0",
+  "build": 1,
+  "capabilities": {},
+  "dependencies": {
+    "nsh-browsers": { "path": "../.." }
+  }
+}
