@@ -1,0 +1,85 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  id-token: write
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    name: Publish to crates.io & GitHub Release
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Determine release tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          RELEASE_TAG="${INPUT_TAG:-$REF_NAME}"
+          echo "tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Verify tag matches Cargo.toml version
+        id: version
+        env:
+          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          CRATE_VERSION="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "nsh-browsers") | .version')"
+          EXPECTED_TAG="v${CRATE_VERSION}"
+          if [ "${RELEASE_TAG}" != "${EXPECTED_TAG}" ]; then
+            echo "Error: tag '${RELEASE_TAG}' does not match Cargo.toml version '${CRATE_VERSION}' (expected '${EXPECTED_TAG}')." >&2
+            exit 1
+          fi
+          echo "Verified tag ${RELEASE_TAG} matches Cargo.toml version ${CRATE_VERSION}."
+          echo "version=${CRATE_VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Authenticate with crates.io (OIDC Trusted Publishing)
+        id: crates-io
+        uses: rust-lang/crates-io-auth-action@v1
+
+      - name: Publish to crates.io
+        env:
+          CRATE_VERSION: ${{ steps.version.outputs.version }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}
+        run: |
+          HTTP_STATUS="$(curl -sS -o /dev/null -w "%{http_code}" \
+            -A "nsh-browsers-release-workflow (https://github.com/AkaraChen/nsh-browsers)" \
+            "https://crates.io/api/v1/crates/nsh-browsers/${CRATE_VERSION}")"
+          if [ "${HTTP_STATUS}" = "200" ]; then
+            echo "nsh-browsers ${CRATE_VERSION} is already published on crates.io; skipping cargo publish (OIDC auth verified)."
+          elif [ "${HTTP_STATUS}" = "404" ]; then
+            cargo publish --locked
+          else
+            echo "Unexpected HTTP status ${HTTP_STATUS} querying crates.io for nsh-browsers ${CRATE_VERSION}." >&2
+            exit 1
+          fi
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            echo "GitHub Release ${RELEASE_TAG} already exists."
+          else
+            gh release create "${RELEASE_TAG}" --generate-notes
+          fi
