@@ -1,6 +1,6 @@
 [package]
 name = "nsh-browsers"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.88"
 description = "Cross-platform installed browser enumeration and URL launching for Native Shell apps in Rust and TSX"
