@@ -69,12 +69,9 @@ mod imp {
 
     pub(crate) fn bundle_matches(default_bundle: &Path, candidate_path: &Path) -> bool {
         let candidate_bundle = extract_app_bundle(candidate_path).unwrap_or_else(|| candidate_path.to_path_buf());
-        match (
-            std::fs::canonicalize(default_bundle),
-            std::fs::canonicalize(&candidate_bundle),
-        ) {
-            (Ok(a), Ok(b)) => a == b,
-            _ => default_bundle
+        match same_file::is_same_file(default_bundle, &candidate_bundle) {
+            Ok(same) => same,
+            Err(_) => default_bundle
                 .to_string_lossy()
                 .eq_ignore_ascii_case(&candidate_bundle.to_string_lossy()),
         }

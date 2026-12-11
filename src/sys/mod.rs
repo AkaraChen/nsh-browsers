@@ -10,6 +10,7 @@ pub(crate) mod desktop;
 pub(crate) mod linux;
 pub(crate) mod macos;
 pub(crate) mod unsupported;
+#[cfg(target_os = "windows")]
 pub(crate) mod windows;
 
 #[cfg(any(
