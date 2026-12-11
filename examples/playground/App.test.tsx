@@ -1,18 +1,13 @@
 import { expect, open, test } from "nsh/test";
 import os from "os";
-import { listBrowsers, openUrlWith } from "nsh-browsers";
+import { listBrowsers, openUrlWith, type BrowserError } from "nsh-browsers";
 
-interface CodedError {
-  code?: string;
-  message?: string;
-}
-
-function captureError(fn: () => void): CodedError {
+function captureError(fn: () => void): BrowserError {
   try {
     fn();
     throw new Error("expected function to throw");
   } catch (error) {
-    return error as CodedError;
+    return error as BrowserError;
   }
 }
 
@@ -52,6 +47,9 @@ test("listBrowsers returns plain metadata objects without executable paths", () 
 test("openUrlWith rejects unknown ids, invalid URLs, and uninstalled browsers with typed codes", () => {
   const unknown = captureError(() => openUrlWith("https://example.com", "nonexistent-browser"));
   expect(unknown.code).toBe("ERR_NSH_BROWSERS_UNKNOWN_ID");
+  if (unknown.code === "ERR_NSH_BROWSERS_UNKNOWN_ID") {
+    expect(unknown.browserId).toBe("nonexistent-browser");
+  }
 
   const invalid = captureError(() => openUrlWith("javascript:alert(1)", "chrome-stable"));
   expect(invalid.code).toBe("ERR_NSH_BROWSERS_INVALID_URL");
@@ -70,6 +68,9 @@ test("openUrlWith rejects unknown ids, invalid URLs, and uninstalled browsers wi
   expect(missing).toBeDefined();
   const notInstalled = captureError(() => openUrlWith("https://example.com", missing![0]));
   expect(notInstalled.code).toBe("ERR_NSH_BROWSERS_NOT_INSTALLED");
+  if (notInstalled.code === "ERR_NSH_BROWSERS_NOT_INSTALLED") {
+    expect(notInstalled.browserId).toBe(missing![0]);
+  }
 });
 
 test("playground renders discovered browser metadata", async () => {

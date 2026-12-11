@@ -6,7 +6,7 @@ use browser_locations_core::{
 };
 
 use crate::catalog::{BrowserKind, BrowserSpec, ChannelKind, find_spec, parse_browser_id};
-use crate::{BrowserInfo, OpenError};
+use crate::{BrowserError, BrowserInfo};
 
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 use super::linux as os;
@@ -15,7 +15,7 @@ use super::macos as os;
 #[cfg(target_os = "windows")]
 use super::windows as os;
 
-pub(crate) fn list_browsers() -> Vec<BrowserInfo> {
+pub(crate) fn list_browsers() -> Result<Vec<BrowserInfo>, BrowserError> {
     #[cfg(target_os = "macos")]
     let default_target = os::default_https_bundle();
     #[cfg(target_os = "windows")]
@@ -65,13 +65,13 @@ pub(crate) fn list_browsers() -> Vec<BrowserInfo> {
 
     browsers.sort_by(|a, b| a.id.cmp(&b.id));
     browsers.dedup_by(|a, b| a.id == b.id);
-    browsers
+    Ok(browsers)
 }
 
-pub(crate) fn open_url_with(url: &str, id: &str) -> Result<(), OpenError> {
+pub(crate) fn open_url_with(url: &str, id: &str) -> Result<(), BrowserError> {
     crate::url_check::validate_url(url)?;
 
-    let spec = parse_browser_id(id).ok_or_else(|| OpenError::UnknownId { id: id.to_owned() })?;
+    let spec = parse_browser_id(id).ok_or_else(|| BrowserError::UnknownId { id: id.to_owned() })?;
 
     if spec.browser == BrowserKind::Safari {
         #[cfg(target_os = "macos")]
@@ -80,7 +80,7 @@ pub(crate) fn open_url_with(url: &str, id: &str) -> Result<(), OpenError> {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            return Err(OpenError::NotInstalled { id: spec.id.to_owned() });
+            return Err(BrowserError::NotInstalled { id: spec.id.to_owned() });
         }
     }
 
@@ -105,7 +105,7 @@ pub(crate) fn resolve_browser_location<FExact, FStable>(
     channel: ReleaseChannel,
     locate_exact: FExact,
     locate_stable: FStable,
-) -> Result<BrowserLocation, OpenError>
+) -> Result<BrowserLocation, BrowserError>
 where
     FExact: FnOnce(CoreBrowser, ReleaseChannel) -> Result<BrowserLocation, LocateError>,
     FStable: FnOnce(CoreBrowser) -> Result<BrowserLocation, LocateError>,
@@ -116,7 +116,7 @@ where
     if let Ok(location) = locate_stable(browser) {
         return Ok(location);
     }
-    Err(OpenError::NotInstalled { id: id.to_owned() })
+    Err(BrowserError::NotInstalled { id: id.to_owned() })
 }
 
 fn spec_from_location(location: &BrowserLocation) -> Option<&'static BrowserSpec> {
@@ -149,7 +149,7 @@ fn spec_from_location(location: &BrowserLocation) -> Option<&'static BrowserSpec
     find_spec(browser, channel)
 }
 
-fn to_core_browser_and_channel(spec: &BrowserSpec) -> Result<(CoreBrowser, ReleaseChannel), OpenError> {
+fn to_core_browser_and_channel(spec: &BrowserSpec) -> Result<(CoreBrowser, ReleaseChannel), BrowserError> {
     let browser = match spec.browser {
         BrowserKind::Arc => CoreBrowser::Arc,
         BrowserKind::Brave => CoreBrowser::Brave,
@@ -164,7 +164,7 @@ fn to_core_browser_and_channel(spec: &BrowserSpec) -> Result<(CoreBrowser, Relea
         BrowserKind::Vivaldi => CoreBrowser::Vivaldi,
         BrowserKind::Zen => CoreBrowser::Zen,
         BrowserKind::Safari => {
-            return Err(OpenError::NotInstalled { id: spec.id.to_owned() });
+            return Err(BrowserError::NotInstalled { id: spec.id.to_owned() });
         }
     };
     let channel = match spec.channel {
@@ -259,7 +259,7 @@ mod tests {
         .expect_err("must not fall back across browsers or to OS default");
         assert_eq!(
             err,
-            OpenError::NotInstalled {
+            BrowserError::NotInstalled {
                 id: "chrome-beta".to_owned()
             }
         );

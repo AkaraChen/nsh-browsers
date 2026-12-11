@@ -1,8 +1,8 @@
 //! Non-desktop fallback backend (`wasm32`, iOS, Android, OpenHarmony, other targets).
 
-use crate::{BrowserInfo, OpenError};
+use crate::{BrowserError, BrowserInfo};
 
-/// Returns the standardized platform name reported in [`OpenError::Unsupported`].
+/// Returns the standardized platform name reported in [`BrowserError::Unsupported`].
 #[cfg_attr(
     any(
         target_os = "macos",
@@ -25,7 +25,7 @@ pub(crate) const fn current_platform_name() -> &'static str {
     }
 }
 
-/// Returns an empty list on non-desktop platforms.
+/// Always fails with [`BrowserError::Unsupported`] on non-desktop platforms.
 #[cfg_attr(
     any(
         target_os = "macos",
@@ -34,11 +34,13 @@ pub(crate) const fn current_platform_name() -> &'static str {
     ),
     allow(dead_code)
 )]
-pub(crate) fn list_browsers() -> Vec<BrowserInfo> {
-    Vec::new()
+pub(crate) fn list_browsers() -> Result<Vec<BrowserInfo>, BrowserError> {
+    Err(BrowserError::Unsupported {
+        platform: current_platform_name(),
+    })
 }
 
-/// Always fails with [`OpenError::Unsupported`] on non-desktop platforms.
+/// Always fails with [`BrowserError::Unsupported`] on non-desktop platforms.
 #[cfg_attr(
     any(
         target_os = "macos",
@@ -47,10 +49,10 @@ pub(crate) fn list_browsers() -> Vec<BrowserInfo> {
     ),
     allow(dead_code)
 )]
-pub(crate) fn open_url_with(url: &str, id: &str) -> Result<(), OpenError> {
+pub(crate) fn open_url_with(url: &str, id: &str) -> Result<(), BrowserError> {
     crate::url_check::validate_url(url)?;
     let _ = id;
-    Err(OpenError::Unsupported {
+    Err(BrowserError::Unsupported {
         platform: current_platform_name(),
     })
 }
@@ -60,17 +62,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unsupported_backend_returns_empty_and_typed_error() {
-        assert!(list_browsers().is_empty());
+    fn unsupported_backend_returns_typed_errors() {
+        assert_eq!(
+            list_browsers(),
+            Err(BrowserError::Unsupported {
+                platform: current_platform_name(),
+            })
+        );
         assert_eq!(
             open_url_with("https://example.com", "chrome-stable"),
-            Err(OpenError::Unsupported {
+            Err(BrowserError::Unsupported {
                 platform: current_platform_name(),
             })
         );
         assert!(matches!(
             open_url_with("javascript:alert(1)", "chrome-stable"),
-            Err(OpenError::InvalidUrl { .. })
+            Err(BrowserError::InvalidUrl { .. })
         ));
     }
 }
