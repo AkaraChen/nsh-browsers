@@ -1,5 +1,7 @@
 //! URL validation shared across pure Rust and NSH entry points.
 
+use url::Url;
+
 use crate::BrowserError;
 
 /// Maximum URL length accepted (16 KiB, matching `nsh_core::open_url::MAX_URL_LEN`).
@@ -26,63 +28,37 @@ pub(crate) fn validate_url(url: &str) -> Result<(), BrowserError> {
         });
     }
 
-    let Some((scheme_raw, after_colon)) = url.split_once(':') else {
-        return Err(BrowserError::InvalidUrl {
-            reason: format!("URL must include an explicit scheme ({url})"),
-        });
-    };
+    let parsed = Url::parse(url).map_err(|err| BrowserError::InvalidUrl {
+        reason: format!("malformed URL ({url}): {err}"),
+    })?;
 
-    if !is_valid_scheme(scheme_raw) {
-        return Err(BrowserError::InvalidUrl {
-            reason: format!("URL has an invalid scheme ({url})"),
-        });
-    }
+    let scheme = parsed.scheme();
 
     // Reject single-letter schemes such as `C:\...` or `d:tool.cmd` on Windows.
-    if scheme_raw.len() == 1 {
+    if scheme.len() == 1 {
         return Err(BrowserError::InvalidUrl {
-            reason: format!("single-letter scheme `{scheme_raw}:` looks like a local path ({url})"),
+            reason: format!("single-letter scheme `{scheme}:` looks like a local path ({url})"),
         });
     }
 
-    let scheme = scheme_raw.to_ascii_lowercase();
-    if REFUSED_SCHEMES.contains(&scheme.as_str()) {
+    if REFUSED_SCHEMES.contains(&scheme) {
         return Err(BrowserError::InvalidUrl {
             reason: format!("`{scheme}:` URLs are not allowed"),
         });
     }
 
-    if matches!(scheme.as_str(), "http" | "https") && !has_non_empty_http_host(after_colon) {
-        return Err(BrowserError::InvalidUrl {
-            reason: format!("`{scheme}:` URL must include a non-empty host ({url})"),
-        });
+    if matches!(scheme, "http" | "https") {
+        let has_valid_authority_prefix = url
+            .get(scheme.len()..)
+            .is_some_and(|rest| rest.starts_with("://") && !rest.starts_with(":///"));
+        if !has_valid_authority_prefix || !parsed.has_host() {
+            return Err(BrowserError::InvalidUrl {
+                reason: format!("`{scheme}:` URL must include a non-empty host ({url})"),
+            });
+        }
     }
 
     Ok(())
-}
-
-fn is_valid_scheme(scheme: &str) -> bool {
-    let mut chars = scheme.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    first.is_ascii_alphabetic() && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-}
-
-fn has_non_empty_http_host(after_colon: &str) -> bool {
-    let Some(after_slashes) = after_colon.strip_prefix("//") else {
-        return false;
-    };
-    let authority = after_slashes.split(['/', '?', '#']).next().unwrap_or_default();
-    let host_port = authority.rsplit('@').next().unwrap_or_default();
-    if host_port.is_empty() {
-        return false;
-    }
-    if let Some(rest) = host_port.strip_prefix('[') {
-        return rest.split_once(']').is_some_and(|(inside, _)| !inside.is_empty());
-    }
-    let host = host_port.split(':').next().unwrap_or_default();
-    !host.is_empty()
 }
 
 #[cfg(test)]
@@ -123,6 +99,7 @@ mod tests {
             "asset:/icon.png",
             r"C:\Windows\System32\cmd.exe",
             "c:/windows/notepad.exe",
+            "d:tool.cmd",
             "https://",
             "https:///path",
             "http://:8080/path",

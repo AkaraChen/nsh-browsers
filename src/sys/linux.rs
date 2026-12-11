@@ -14,95 +14,9 @@ pub(crate) enum LinuxExecTarget {
     SnapApp(String),
 }
 
-/// Extracts the `[Desktop Entry]` `Exec=` command string if the entry is active.
+/// Extracts the launched browser target from tokenized `.desktop` `Exec=` arguments.
 #[cfg_attr(not(all(target_os = "linux", not(target_env = "ohos"))), allow(dead_code))]
-pub(crate) fn parse_desktop_exec(contents: &str) -> Option<String> {
-    let mut in_desktop_entry = false;
-    let mut hidden = false;
-    let mut exec: Option<String> = None;
-
-    for raw_line in contents.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if line.starts_with('[') && line.ends_with(']') {
-            in_desktop_entry = line == "[Desktop Entry]";
-            continue;
-        }
-        if !in_desktop_entry {
-            continue;
-        }
-        if let Some((key, value)) = line.split_once('=') {
-            match key.trim() {
-                "Hidden" => hidden = value.trim().eq_ignore_ascii_case("true"),
-                "Exec" if exec.is_none() => {
-                    let trimmed = value.trim();
-                    if !trimmed.is_empty() {
-                        exec = Some(trimmed.to_owned());
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-    if hidden { None } else { exec }
-}
-
-/// Splits a `.desktop` `Exec=` string into unquoted arguments.
-#[cfg_attr(not(all(target_os = "linux", not(target_env = "ohos"))), allow(dead_code))]
-pub(crate) fn split_desktop_exec_tokens(exec: &str) -> Vec<String> {
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    let mut in_token = false;
-    let mut quote: Option<char> = None;
-    let mut chars = exec.chars().peekable();
-
-    while let Some(ch) = chars.next() {
-        match quote {
-            Some(q) => {
-                if ch == '\\' && q == '"' {
-                    if let Some(escaped) = chars.next() {
-                        current.push(escaped);
-                    }
-                } else if ch == q {
-                    quote = None;
-                } else {
-                    current.push(ch);
-                }
-            }
-            None => {
-                if ch.is_ascii_whitespace() {
-                    if in_token {
-                        tokens.push(std::mem::take(&mut current));
-                        in_token = false;
-                    }
-                } else if ch == '"' || ch == '\'' {
-                    quote = Some(ch);
-                    in_token = true;
-                } else if ch == '\\' {
-                    in_token = true;
-                    if let Some(escaped) = chars.next() {
-                        current.push(escaped);
-                    }
-                } else {
-                    in_token = true;
-                    current.push(ch);
-                }
-            }
-        }
-    }
-    if in_token {
-        tokens.push(current);
-    }
-    tokens
-}
-
-/// Extracts the launched browser target from a `.desktop` `Exec=` command.
-#[cfg_attr(not(all(target_os = "linux", not(target_env = "ohos"))), allow(dead_code))]
-pub(crate) fn extract_exec_target(exec: &str) -> Option<LinuxExecTarget> {
-    let tokens = split_desktop_exec_tokens(exec);
+pub(crate) fn extract_exec_target(tokens: &[String]) -> Option<LinuxExecTarget> {
     let mut idx = 0;
 
     // Unwrap leading `env` and inline environment assignments (`KEY=VALUE`).
@@ -144,7 +58,7 @@ pub(crate) fn extract_exec_target(exec: &str) -> Option<LinuxExecTarget> {
         && let Some(run_pos) = rest.iter().position(|t| t == "run")
     {
         for arg in &rest[run_pos + 1..] {
-            if is_desktop_field_code(arg) || arg.starts_with('-') || arg.starts_with('@') {
+            if arg.starts_with('-') || arg.starts_with('@') {
                 continue;
             }
             return Some(LinuxExecTarget::FlatpakApp(arg.clone()));
@@ -155,7 +69,7 @@ pub(crate) fn extract_exec_target(exec: &str) -> Option<LinuxExecTarget> {
         && let Some(run_pos) = rest.iter().position(|t| t == "run")
     {
         for arg in &rest[run_pos + 1..] {
-            if is_desktop_field_code(arg) || arg.starts_with('-') {
+            if arg.starts_with('-') {
                 continue;
             }
             return Some(LinuxExecTarget::SnapApp(arg.clone()));
@@ -173,11 +87,6 @@ fn is_env_assignment(token: &str) -> bool {
     !key.is_empty() && !key.contains('/') && !key.starts_with('-')
 }
 
-#[cfg_attr(not(all(target_os = "linux", not(target_env = "ohos"))), allow(dead_code))]
-fn is_desktop_field_code(arg: &str) -> bool {
-    matches!(arg, "%u" | "%U" | "%f" | "%F" | "%i" | "%c" | "%k" | "%%")
-}
-
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 mod imp {
     use std::io::ErrorKind;
@@ -185,15 +94,24 @@ mod imp {
     use std::process::{Command, Stdio};
 
     use browser_locations_core::BrowserLocation;
+    use freedesktop_desktop_entry::DesktopEntry;
 
     use crate::BrowserError;
 
-    use super::{LinuxExecTarget, extract_exec_target, parse_desktop_exec};
+    use super::{LinuxExecTarget, extract_exec_target};
 
     #[derive(Clone, Debug)]
     pub(crate) enum DefaultLinuxTarget {
-        Executable { raw: PathBuf, canonical: PathBuf },
+        Executable(PathBuf),
         SnapName(String),
+    }
+
+    pub(crate) fn extract_entry_target(entry: &DesktopEntry) -> Option<LinuxExecTarget> {
+        if entry.hidden() {
+            return None;
+        }
+        let tokens = entry.parse_exec().ok()?;
+        extract_exec_target(&tokens)
     }
 
     pub(crate) fn default_https_target() -> Option<DefaultLinuxTarget> {
@@ -212,29 +130,25 @@ mod imp {
         }
 
         let desktop_path = find_desktop_file(&desktop_id)?;
-        let contents = std::fs::read_to_string(desktop_path).ok()?;
-        let exec = parse_desktop_exec(&contents)?;
-        resolve_exec_target(&exec)
+        let entry = DesktopEntry::from_path(&desktop_path, None::<&[&str]>).ok()?;
+        let target = extract_entry_target(&entry)?;
+        resolve_exec_target(target)
     }
 
     pub(crate) fn target_matches(default: &DefaultLinuxTarget, candidate: &Path) -> bool {
         if let Some(snap_name) = snap_app_name(candidate) {
             return match default {
                 DefaultLinuxTarget::SnapName(default_snap) => default_snap == &snap_name,
-                DefaultLinuxTarget::Executable { raw, .. } => snap_app_name(raw).is_some_and(|n| n == snap_name),
+                DefaultLinuxTarget::Executable(default_path) => {
+                    snap_app_name(default_path).is_some_and(|n| n == snap_name)
+                }
             };
         }
 
         match default {
             DefaultLinuxTarget::SnapName(_) => false,
-            DefaultLinuxTarget::Executable { raw, canonical } => {
-                if candidate == raw {
-                    return true;
-                }
-                match std::fs::canonicalize(candidate) {
-                    Ok(candidate_canonical) => &candidate_canonical == canonical,
-                    Err(_) => false,
-                }
+            DefaultLinuxTarget::Executable(default_path) => {
+                default_path == candidate || same_file::is_same_file(default_path, candidate).unwrap_or(false)
             }
         }
     }
@@ -259,8 +173,8 @@ mod imp {
             })
     }
 
-    fn resolve_exec_target(exec: &str) -> Option<DefaultLinuxTarget> {
-        match extract_exec_target(exec)? {
+    fn resolve_exec_target(target: LinuxExecTarget) -> Option<DefaultLinuxTarget> {
+        match target {
             LinuxExecTarget::SnapApp(name) => {
                 let snap_bin = PathBuf::from("/snap/bin").join(&name);
                 if snap_bin.exists() {
@@ -273,22 +187,17 @@ mod imp {
                 for dir in flatpak_export_bin_dirs() {
                     let candidate = dir.join(&app_id);
                     if candidate.exists() {
-                        let canonical = std::fs::canonicalize(&candidate).unwrap_or_else(|_| candidate.clone());
-                        return Some(DefaultLinuxTarget::Executable {
-                            raw: candidate,
-                            canonical,
-                        });
+                        return Some(DefaultLinuxTarget::Executable(candidate));
                     }
                 }
                 None
             }
             LinuxExecTarget::Binary(bin) => {
-                let raw = resolve_binary_path(&bin)?;
-                if let Some(snap_name) = snap_app_name(&raw) {
+                let resolved = which::which(&bin).ok()?;
+                if let Some(snap_name) = snap_app_name(&resolved) {
                     return Some(DefaultLinuxTarget::SnapName(snap_name));
                 }
-                let canonical = std::fs::canonicalize(&raw).ok()?;
-                Some(DefaultLinuxTarget::Executable { raw, canonical })
+                Some(DefaultLinuxTarget::Executable(resolved))
             }
         }
     }
@@ -297,7 +206,7 @@ mod imp {
         if path.starts_with("/snap/bin") {
             return path.file_name().map(|n| n.to_string_lossy().into_owned());
         }
-        // `/snap/bin/<app>` symlinks to `/usr/bin/snap`; never collapse those by canonicalize.
+        // `/snap/bin/<app>` symlinks to `/usr/bin/snap`; never collapse those via `same_file`.
         if let Ok(canon) = std::fs::canonicalize(path)
             && canon.file_name().and_then(|n| n.to_str()) == Some("snap")
             && path.file_name().and_then(|n| n.to_str()) != Some("snap")
@@ -324,26 +233,22 @@ mod imp {
     }
 
     fn desktop_app_dirs() -> Vec<PathBuf> {
-        let mut dirs = Vec::new();
-        let data_home = std::env::var_os("XDG_DATA_HOME")
+        let mut dirs: Vec<PathBuf> = freedesktop_desktop_entry::default_paths().collect();
+        let mut extra = Vec::new();
+        if let Some(data_home) = std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
-        if let Some(home_data) = data_home {
-            dirs.push(home_data.join("applications"));
-            dirs.push(home_data.join("flatpak/exports/share/applications"));
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+        {
+            extra.push(data_home.join("flatpak/exports/share/applications"));
         }
-
-        if let Some(data_dirs) = std::env::var_os("XDG_DATA_DIRS") {
-            for entry in std::env::split_paths(&data_dirs) {
-                dirs.push(entry.join("applications"));
+        extra.push(PathBuf::from("/var/lib/flatpak/exports/share/applications"));
+        extra.push(PathBuf::from("/var/lib/snapd/desktop/applications"));
+        for dir in extra {
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
             }
-        } else {
-            dirs.push(PathBuf::from("/usr/local/share/applications"));
-            dirs.push(PathBuf::from("/usr/share/applications"));
         }
-        dirs.push(PathBuf::from("/var/lib/flatpak/exports/share/applications"));
-        dirs.push(PathBuf::from("/var/lib/snapd/desktop/applications"));
         dirs
     }
 
@@ -355,21 +260,6 @@ mod imp {
         dirs.push(PathBuf::from("/var/lib/flatpak/exports/bin"));
         dirs
     }
-
-    fn resolve_binary_path(bin: &str) -> Option<PathBuf> {
-        let path = Path::new(bin);
-        if bin.contains('/') {
-            return path.is_file().then(|| path.to_path_buf());
-        }
-        let path_env = std::env::var_os("PATH")?;
-        for dir in std::env::split_paths(&path_env) {
-            let candidate = dir.join(bin);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-        None
-    }
 }
 
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
@@ -379,8 +269,44 @@ pub(crate) use imp::*;
 mod tests {
     use super::*;
 
+    fn to_tokens(slice: &[&str]) -> Vec<String> {
+        slice.iter().map(|s| (*s).to_owned()).collect()
+    }
+
     #[test]
-    fn parses_desktop_exec_from_desktop_entry_section_only() {
+    fn unwraps_env_flatpak_and_snap_exec_tokens() {
+        assert_eq!(
+            extract_exec_target(&to_tokens(&["env", "MOZ_ENABLE_WAYLAND=1", "/usr/bin/firefox"])),
+            Some(LinuxExecTarget::Binary("/usr/bin/firefox".to_owned()))
+        );
+        assert_eq!(
+            extract_exec_target(&to_tokens(&[
+                "/usr/bin/flatpak",
+                "run",
+                "--branch=stable",
+                "--arch=x86_64",
+                "--command=firefox",
+                "org.mozilla.firefox",
+            ])),
+            Some(LinuxExecTarget::FlatpakApp("org.mozilla.firefox".to_owned()))
+        );
+        assert_eq!(
+            extract_exec_target(&to_tokens(&[
+                "env",
+                "BAMF_DESKTOP_FILE_HINT=/var/lib/snapd/desktop/applications/firefox_firefox.desktop",
+                "/usr/bin/snap",
+                "run",
+                "firefox",
+            ])),
+            Some(LinuxExecTarget::SnapApp("firefox".to_owned()))
+        );
+    }
+
+    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+    #[test]
+    fn parses_desktop_entry_and_respects_hidden() {
+        use freedesktop_desktop_entry::DesktopEntry;
+
         let desktop = r#"
 [Desktop Entry]
 Name=Google Chrome
@@ -390,37 +316,51 @@ Type=Application
 [Desktop Action new-window]
 Exec=/opt/google/chrome/google-chrome --new-window
 "#;
-        let exec = parse_desktop_exec(desktop).expect("Exec should be found");
-        assert_eq!(exec, r#""/opt/google/chrome/google-chrome" %U"#);
+        let entry = DesktopEntry::from_str("google-chrome.desktop", desktop, None::<&[&str]>)
+            .expect("desktop entry should parse");
         assert_eq!(
-            extract_exec_target(&exec),
+            extract_entry_target(&entry),
             Some(LinuxExecTarget::Binary("/opt/google/chrome/google-chrome".to_owned()))
         );
-    }
 
-    #[test]
-    fn ignores_hidden_desktop_entry() {
-        let desktop = "[Desktop Entry]\nHidden=true\nExec=/usr/bin/firefox %u\n";
-        assert_eq!(parse_desktop_exec(desktop), None);
-    }
+        let hidden_desktop = "[Desktop Entry]\nHidden=true\nExec=/usr/bin/firefox %u\n";
+        let hidden_entry = DesktopEntry::from_str("firefox.desktop", hidden_desktop, None::<&[&str]>)
+            .expect("hidden desktop entry should parse");
+        assert_eq!(extract_entry_target(&hidden_entry), None);
 
-    #[test]
-    fn unwraps_env_flatpak_and_snap_exec_lines() {
+        let snap_desktop = "[Desktop Entry]\nName=Firefox\nExec=env BAMF_DESKTOP_FILE_HINT=/var/lib/snapd/desktop/applications/firefox_firefox.desktop /usr/bin/snap run firefox %u\n";
+        let snap_entry = DesktopEntry::from_str("firefox_firefox.desktop", snap_desktop, None::<&[&str]>)
+            .expect("snap desktop entry should parse");
         assert_eq!(
-            extract_exec_target("env MOZ_ENABLE_WAYLAND=1 /usr/bin/firefox %u"),
-            Some(LinuxExecTarget::Binary("/usr/bin/firefox".to_owned()))
-        );
-        assert_eq!(
-            extract_exec_target(
-                "/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=firefox org.mozilla.firefox %u"
-            ),
-            Some(LinuxExecTarget::FlatpakApp("org.mozilla.firefox".to_owned()))
-        );
-        assert_eq!(
-            extract_exec_target(
-                "env BAMF_DESKTOP_FILE_HINT=/var/lib/snapd/desktop/applications/firefox_firefox.desktop /usr/bin/snap run firefox %u"
-            ),
+            extract_entry_target(&snap_entry),
             Some(LinuxExecTarget::SnapApp("firefox".to_owned()))
         );
+    }
+
+    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+    #[test]
+    fn matches_executables_via_same_file_and_preserves_snap_isolation() {
+        use std::os::unix::fs::symlink;
+
+        let unique = format!("nsh-browsers-linux-test-{}", std::process::id());
+        let dir = std::env::temp_dir().join(unique);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let real_bin = dir.join("browser-bin");
+        std::fs::write(&real_bin, b"#!/bin/sh\n").unwrap();
+        let link_bin = dir.join("browser-link");
+        symlink(&real_bin, &link_bin).unwrap();
+
+        let default_target = DefaultLinuxTarget::Executable(real_bin.clone());
+        assert!(target_matches(&default_target, &link_bin));
+        assert!(!target_matches(&default_target, Path::new("/snap/bin/firefox")));
+
+        let snap_default = DefaultLinuxTarget::SnapName("firefox".to_owned());
+        assert!(target_matches(&snap_default, Path::new("/snap/bin/firefox")));
+        assert!(!target_matches(&snap_default, Path::new("/snap/bin/chromium")));
+        assert!(!target_matches(&snap_default, &real_bin));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

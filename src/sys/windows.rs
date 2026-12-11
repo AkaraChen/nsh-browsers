@@ -1,140 +1,138 @@
-//! Windows path normalization, default HTTPS association lookup, and launching.
+//! Windows default HTTPS association lookup, file identity matching, and launching.
 
-use std::path::Path;
+use std::ffi::OsString;
+use std::io::ErrorKind;
+use std::os::windows::ffi::OsStringExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
-/// Normalizes a Windows filesystem path for case-insensitive comparison.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-pub(crate) fn normalize_windows_path(raw: &str) -> String {
-    let trimmed = raw.trim().trim_matches('"').trim();
-    let without_prefix = if let Some(unc) = trimmed.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{unc}")
-    } else if let Some(rest) = trimmed.strip_prefix(r"\\?\") {
-        rest.to_owned()
-    } else {
-        trimmed.to_owned()
+use browser_locations_core::BrowserLocation;
+use windows_sys::Win32::UI::Shell::{ASSOCF_IS_PROTOCOL, ASSOCSTR_EXECUTABLE, AssocQueryStringW};
+
+use crate::BrowserError;
+use crate::catalog::BrowserKind;
+
+pub(crate) fn default_https_exe() -> Option<PathBuf> {
+    let proto = windows_sys::w!("https");
+    let mut out_len: u32 = 0;
+
+    // First call with NULL buffer queries the required UTF-16 length (including NUL).
+    // Returns S_FALSE (>= 0) on success when querying buffer size.
+    let hr = unsafe {
+        AssocQueryStringW(
+            ASSOCF_IS_PROTOCOL,
+            ASSOCSTR_EXECUTABLE,
+            proto,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            &mut out_len,
+        )
     };
-    without_prefix.replace('/', r"\").to_lowercase()
+    if hr < 0 || out_len == 0 {
+        return None;
+    }
+
+    let mut buf = vec![0_u16; out_len as usize];
+    let hr = unsafe {
+        AssocQueryStringW(
+            ASSOCF_IS_PROTOCOL,
+            ASSOCSTR_EXECUTABLE,
+            proto,
+            std::ptr::null(),
+            buf.as_mut_ptr(),
+            &mut out_len,
+        )
+    };
+    if hr != 0 || out_len == 0 {
+        return None;
+    }
+
+    let nul_pos = buf.iter().position(|&ch| ch == 0).unwrap_or(buf.len());
+    let len = (out_len as usize).saturating_sub(1).min(nul_pos);
+    if len == 0 {
+        return None;
+    }
+    let exe = OsString::from_wide(&buf[..len]).into_string().ok()?;
+    let trimmed = exe.trim().trim_matches('"');
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(trimmed))
 }
 
-/// Checks whether a Windows default HTTPS handler executable matches a discovered browser path.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-pub(crate) fn windows_paths_match(default_exe: &Path, candidate: &Path, is_opera: bool) -> bool {
-    let norm_default = normalize_windows_path(&default_exe.to_string_lossy());
-    let norm_candidate = normalize_windows_path(&candidate.to_string_lossy());
-    if !norm_default.is_empty() && norm_default == norm_candidate {
+pub(crate) fn exe_matches(default_exe: &Path, candidate: &Path, browser: BrowserKind) -> bool {
+    if same_file::is_same_file(default_exe, candidate).unwrap_or(false) {
         return true;
     }
-
-    if is_opera
-        && let Some((candidate_dir, _)) = norm_candidate.rsplit_once('\\')
-        && let Some((_, default_file)) = norm_default.rsplit_once('\\')
-        && default_file == "opera.exe"
-        && !candidate_dir.is_empty()
-        && norm_default.starts_with(&format!(r"{candidate_dir}\"))
-    {
-        return true;
-    }
-
-    false
+    browser == BrowserKind::Opera && opera_launcher_matches(default_exe, candidate)
 }
 
-#[cfg(target_os = "windows")]
-mod imp {
-    use std::ffi::OsString;
-    use std::io::ErrorKind;
-    use std::os::windows::ffi::OsStringExt;
-    use std::path::{Path, PathBuf};
-    use std::process::{Command, Stdio};
+fn normalize_for_fallback(path: &Path) -> PathBuf {
+    dunce::canonicalize(path).unwrap_or_else(|_| dunce::simplified(path).to_path_buf())
+}
 
-    use browser_locations_core::BrowserLocation;
-
-    use crate::BrowserError;
-    use crate::catalog::BrowserKind;
-
-    use super::windows_paths_match;
-
-    const ASSOCF_IS_PROTOCOL: u32 = 0x0000_1000;
-    const ASSOCSTR_EXECUTABLE: i32 = 2;
-
-    #[cfg_attr(
-        target_arch = "x86",
-        link(name = "shlwapi", kind = "raw-dylib", import_name_type = "undecorated")
-    )]
-    #[cfg_attr(not(target_arch = "x86"), link(name = "shlwapi", kind = "raw-dylib"))]
-    unsafe extern "system" {
-        fn AssocQueryStringW(
-            flags: u32,
-            string: i32,
-            association: *const u16,
-            extra: *const u16,
-            out: *mut u16,
-            out_len: *mut u32,
-        ) -> i32;
-    }
-
-    pub(crate) fn default_https_exe() -> Option<PathBuf> {
-        const BUF_SIZE: usize = 1024;
-        // "https\0" in UTF-16.
-        const HTTPS_PROTO: [u16; 6] = [0x68, 0x74, 0x74, 0x70, 0x73, 0x0];
-        let mut buf = [0_u16; BUF_SIZE];
-        let mut out_len = BUF_SIZE as u32;
-
-        let hr = unsafe {
-            AssocQueryStringW(
-                ASSOCF_IS_PROTOCOL,
-                ASSOCSTR_EXECUTABLE,
-                HTTPS_PROTO.as_ptr(),
-                std::ptr::null(),
-                buf.as_mut_ptr(),
-                &mut out_len,
-            )
-        };
-        if hr != 0 || out_len == 0 {
-            return None;
-        }
-
-        let nul_pos = buf.iter().position(|&ch| ch == 0).unwrap_or(buf.len());
-        let len = (out_len as usize).saturating_sub(1).min(nul_pos);
-        if len == 0 {
-            return None;
-        }
-        let exe = OsString::from_wide(&buf[..len]).into_string().ok()?;
-        let trimmed = exe.trim().trim_matches('"');
-        if trimmed.is_empty() {
-            return None;
-        }
-        Some(PathBuf::from(trimmed))
-    }
-
-    pub(crate) fn exe_matches(default_exe: &Path, candidate: &Path, browser: BrowserKind) -> bool {
-        let resolved_default = std::fs::canonicalize(default_exe).unwrap_or_else(|_| default_exe.to_path_buf());
-        let resolved_candidate = std::fs::canonicalize(candidate).unwrap_or_else(|_| candidate.to_path_buf());
-        windows_paths_match(&resolved_default, &resolved_candidate, browser == BrowserKind::Opera)
-    }
-
-    pub(crate) fn open_location(id: &str, location: &BrowserLocation, url: &str) -> Result<(), BrowserError> {
-        Command::new(&location.path)
-            .arg(url)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map(|_| ())
-            .map_err(|err| {
-                if err.kind() == ErrorKind::NotFound {
-                    BrowserError::NotInstalled { id: id.to_owned() }
-                } else {
-                    BrowserError::SpawnFailed {
-                        id: id.to_owned(),
-                        message: err.to_string(),
-                    }
+fn paths_eq_ignore_ascii_case(a: &Path, b: &Path) -> bool {
+    let mut a_components = a.components();
+    let mut b_components = b.components();
+    loop {
+        match (a_components.next(), b_components.next()) {
+            (Some(ac), Some(bc)) => {
+                if !ac
+                    .as_os_str()
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(&bc.as_os_str().to_string_lossy())
+                {
+                    return false;
                 }
-            })
+            }
+            (None, None) => return true,
+            _ => return false,
+        }
     }
 }
 
-#[cfg(target_os = "windows")]
-pub(crate) use imp::*;
+/// Matches Opera's versioned `<dir>\<ver>\opera.exe` handler against `<dir>\launcher.exe`.
+fn opera_launcher_matches(default_exe: &Path, candidate: &Path) -> bool {
+    let default_path = normalize_for_fallback(default_exe);
+    let candidate_path = normalize_for_fallback(candidate);
+
+    let is_opera_exe = default_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("opera.exe"));
+    if !is_opera_exe {
+        return false;
+    }
+
+    let Some(candidate_dir) = candidate_path.parent().filter(|p| !p.as_os_str().is_empty()) else {
+        return false;
+    };
+
+    default_path.ancestors().skip(1).any(|ancestor| {
+        same_file::is_same_file(ancestor, candidate_dir).unwrap_or(false)
+            || paths_eq_ignore_ascii_case(ancestor, candidate_dir)
+    })
+}
+
+pub(crate) fn open_location(id: &str, location: &BrowserLocation, url: &str) -> Result<(), BrowserError> {
+    Command::new(&location.path)
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|err| {
+            if err.kind() == ErrorKind::NotFound {
+                BrowserError::NotInstalled { id: id.to_owned() }
+            } else {
+                BrowserError::SpawnFailed {
+                    id: id.to_owned(),
+                    message: err.to_string(),
+                }
+            }
+        })
+}
 
 #[cfg(test)]
 mod tests {
@@ -143,25 +141,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn normalizes_and_matches_windows_paths() {
-        assert_eq!(
-            normalize_windows_path(r#"  "\\?\C:\Program Files\Google\Chrome\Application\chrome.exe" "#),
-            r"c:\program files\google\chrome\application\chrome.exe"
-        );
-        assert!(windows_paths_match(
-            Path::new(r"\\?\C:\Program Files\Mozilla Firefox\firefox.exe"),
-            Path::new(r"C:/Program Files/Mozilla Firefox/FIREFOX.EXE"),
-            false
+    fn matches_windows_executables_and_opera_launcher() {
+        let unique = format!("nsh-browsers-win-test-{}", std::process::id());
+        let dir = std::env::temp_dir().join(unique);
+        let _ = std::fs::remove_dir_all(&dir);
+        let opera_ver_dir = dir.join("Opera").join("114.0.0.0");
+        std::fs::create_dir_all(&opera_ver_dir).unwrap();
+
+        let firefox = dir.join("firefox.exe");
+        std::fs::write(&firefox, b"").unwrap();
+        let unc_firefox = PathBuf::from(format!(r"\\?\{}", firefox.display()));
+        let slash_firefox = PathBuf::from(firefox.display().to_string().replace('\\', "/").to_uppercase());
+        assert!(exe_matches(&unc_firefox, &slash_firefox, BrowserKind::Firefox));
+
+        let opera_exe = opera_ver_dir.join("opera.exe");
+        let opera_launcher = dir.join("Opera").join("launcher.exe");
+        std::fs::write(&opera_exe, b"").unwrap();
+        std::fs::write(&opera_launcher, b"").unwrap();
+        assert!(exe_matches(&opera_exe, &opera_launcher, BrowserKind::Opera));
+        assert!(!exe_matches(&opera_exe, &opera_launcher, BrowserKind::Chrome));
+        assert!(!exe_matches(&firefox, &opera_launcher, BrowserKind::Firefox));
+
+        // Synthetic (non-existent) Opera paths still match via dunce::simplified + Path ancestors.
+        assert!(exe_matches(
+            Path::new(r"\\?\C:\Users\alice\AppData\Local\Programs\Opera\114.0.0.0\opera.exe"),
+            Path::new(r"C:/Users/alice/AppData/Local/Programs/Opera/launcher.exe"),
+            BrowserKind::Opera,
         ));
-        assert!(windows_paths_match(
-            Path::new(r"C:\Users\alice\AppData\Local\Programs\Opera\114.0.0.0\opera.exe"),
-            Path::new(r"C:\Users\alice\AppData\Local\Programs\Opera\launcher.exe"),
-            true
-        ));
-        assert!(!windows_paths_match(
-            Path::new(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
-            Path::new(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
-            false
-        ));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
