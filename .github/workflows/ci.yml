@@ -22,7 +22,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-          targets: wasm32-unknown-unknown, aarch64-linux-android, x86_64-linux-android
+          targets: wasm32-unknown-unknown, aarch64-linux-android, x86_64-linux-android, aarch64-unknown-linux-ohos, x86_64-unknown-linux-ohos
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
@@ -32,6 +32,10 @@ jobs:
       - run: cargo clippy --lib --target wasm32-unknown-unknown --no-default-features -- -D warnings
       - run: cargo clippy --lib --target aarch64-linux-android -- -D warnings
       - run: cargo clippy --lib --target x86_64-linux-android -- -D warnings
+      - run: cargo clippy --lib --target aarch64-unknown-linux-ohos -- -D warnings
+      - run: cargo clippy --lib --target aarch64-unknown-linux-ohos --no-default-features -- -D warnings
+      - run: cargo clippy --lib --target x86_64-unknown-linux-ohos -- -D warnings
+      - run: cargo clippy --lib --target x86_64-unknown-linux-ohos --no-default-features -- -D warnings
 
   test:
     name: test (${{ matrix.os }})
@@ -121,6 +125,8 @@ jobs:
           - { os: ubuntu-24.04, target: wasm32-unknown-unknown }
           - { os: ubuntu-24.04, target: aarch64-linux-android }
           - { os: ubuntu-24.04, target: x86_64-linux-android }
+          - { os: ubuntu-24.04, target: aarch64-unknown-linux-ohos }
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-ohos }
           - { os: macos-15, target: aarch64-apple-ios }
           - { os: macos-15, target: aarch64-apple-ios-sim }
     runs-on: ${{ matrix.os }}

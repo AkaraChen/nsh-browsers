@@ -137,7 +137,7 @@ try {
 |---|---|---|---|
 | `BrowserError::UnknownId` | `ERR_NSH_BROWSERS_UNKNOWN_ID` | `browserId` | `id` is not one of the 29 canonical browser IDs. |
 | `BrowserError::NotInstalled` | `ERR_NSH_BROWSERS_NOT_INSTALLED` | `browserId` | Neither the requested channel nor any stable fallback of that browser family is installed. |
-| `BrowserError::Unsupported` | `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` | `platform` | `listBrowsers()` or `openUrlWith()` called on Web (`"web"`), iOS (`"ios"`), Android (`"android"`), OpenHarmony (`"ohos"`), or another non-desktop target. |
+| `BrowserError::Unsupported` | `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` | `platform` | `listBrowsers()` or `openUrlWith()` called on Web (`"web"`), iOS (`"ios"`), Android (`"android"`), HarmonyOS (`"harmonyos"`), or another non-desktop target. |
 | `BrowserError::InvalidUrl` | `ERR_NSH_BROWSERS_INVALID_URL` (`TypeError`) | — | Empty, oversized (`> 16 KiB`), contains whitespace/control chars, invalid scheme, missing host for `http`/`https`, or refused scheme. |
 | `BrowserError::SpawnFailed` | `ERR_NSH_BROWSERS_SPAWN_FAILED` | `browserId` | Browser executable was located, but launching/spawning it failed. |
 | — (`sys.access`) | `ERR_ACCESS_DENIED` | `permission: "openUrl"`, `resource` | App declares `capabilities` in `nsh.json` without granting `openUrl` for the URL's scheme. |
@@ -201,7 +201,7 @@ Because `webbrowser` (`1.2.x`) only supports named browsers (`Default`, `Firefox
 | **Web (`wasm32`)** | Throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "web"`) | Throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "web"`) | N/A |
 | **iOS** | Throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "ios"`) | Throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "ios"`) | N/A |
 | **Android** | Throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "android"`) | Throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "android"`) | N/A |
-| **OpenHarmony (`ohos`)** | Throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "ohos"`) | Throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "ohos"`) | N/A |
+| **HarmonyOS (`ohos`)** | Throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "harmonyos"`) | Throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (`platform: "harmonyos"`) | N/A |
 
 ## `isDefault` Behavior & Per-Platform Limitations
 

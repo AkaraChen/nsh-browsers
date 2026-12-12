@@ -1,4 +1,4 @@
-//! Non-desktop fallback backend (`wasm32`, iOS, Android, OpenHarmony, other targets).
+//! Non-desktop fallback backend (`wasm32`, iOS, Android, HarmonyOS, other targets).
 
 use crate::{BrowserError, BrowserInfo};
 
@@ -19,7 +19,7 @@ pub(crate) const fn current_platform_name() -> &'static str {
     } else if cfg!(target_os = "android") {
         "android"
     } else if cfg!(target_env = "ohos") {
-        "ohos"
+        "harmonyos"
     } else {
         std::env::consts::OS
     }
