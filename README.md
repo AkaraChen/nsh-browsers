@@ -22,7 +22,7 @@ Add `nsh-browsers` to your `nsh.json`:
   "dependencies": {
     "nsh-browsers": {
       "github": "AkaraChen/nsh-browsers",
-      "tag": "v0.1.0"
+      "tag": "v0.1.1"
     }
   }
 }
