@@ -411,13 +411,15 @@ mod nsh_tests {
         });
         assert_eq!(not_installed.code(), Some(ERR_NOT_INSTALLED));
 
-        let unsupported = JsError::from(BrowserError::Unsupported { platform: "web" });
-        assert_eq!(unsupported.code(), Some(codes::UNAVAILABLE));
-        match unsupported {
-            JsError::Fields(fields) => {
-                assert_eq!(fields.field("platform").and_then(|v| v.as_str()), Some("web"));
+        for platform in ["web", "ios", "android", "harmonyos"] {
+            let unsupported = JsError::from(BrowserError::Unsupported { platform });
+            assert_eq!(unsupported.code(), Some(codes::UNAVAILABLE));
+            match unsupported {
+                JsError::Fields(fields) => {
+                    assert_eq!(fields.field("platform").and_then(|v| v.as_str()), Some(platform));
+                }
+                other => panic!("expected JsError::Fields, got {other:?}"),
             }
-            other => panic!("expected JsError::Fields, got {other:?}"),
         }
 
         let invalid_url = JsError::from(BrowserError::InvalidUrl {

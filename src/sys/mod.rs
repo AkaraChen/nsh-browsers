@@ -7,7 +7,9 @@
 ))]
 pub(crate) mod desktop;
 
+#[cfg(any(test, all(target_os = "linux", not(target_env = "ohos"))))]
 pub(crate) mod linux;
+#[cfg(any(test, target_os = "macos"))]
 pub(crate) mod macos;
 pub(crate) mod unsupported;
 #[cfg(target_os = "windows")]

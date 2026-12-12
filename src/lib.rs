@@ -11,7 +11,7 @@
 //!   call and opens `url` in that browser (never silently falling back to the OS
 //!   default browser).
 //!
-//! On non-desktop platforms (`wasm32`, iOS, Android, OpenHarmony), both
+//! On non-desktop platforms (`wasm32`, iOS, Android, HarmonyOS), both
 //! [`list_browsers`] and [`open_url_with`] return [`BrowserError::Unsupported`]
 //! (`ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` in JS) so apps can fall back to `openUrl`.
 
@@ -74,7 +74,7 @@ pub enum BrowserError {
     /// Enumerating or launching named browsers is unsupported on this platform.
     #[error("named browser enumeration and launching are unsupported on platform `{platform}`")]
     Unsupported {
-        /// Standardized platform identifier (`"web"`, `"ios"`, `"android"`, `"ohos"`, etc.).
+        /// Standardized platform identifier (`"web"`, `"ios"`, `"android"`, `"harmonyos"`, etc.).
         platform: &'static str,
     },
     /// The supplied URL failed validation or uses a refused scheme.
@@ -96,7 +96,7 @@ pub enum BrowserError {
 /// Lists the web browsers currently installed on this machine.
 ///
 /// Returns `Ok(vec![])` on desktop platforms when no supported browsers are installed,
-/// and [`BrowserError::Unsupported`] on non-desktop platforms (`wasm32`, iOS, Android, OpenHarmony).
+/// and [`BrowserError::Unsupported`] on non-desktop platforms (`wasm32`, iOS, Android, HarmonyOS).
 pub fn list_browsers() -> Result<Vec<BrowserInfo>, BrowserError> {
     sys::list_browsers()
 }
