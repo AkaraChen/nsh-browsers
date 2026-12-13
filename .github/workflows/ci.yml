@@ -94,14 +94,14 @@ jobs:
             ~/.cargo/git
             examples/playground/target
             examples/denied-cap/target
-          key: nsh-0.8.0-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'nsh.json', 'src/**', 'examples/**') }}
-          restore-keys: nsh-0.8.0-${{ runner.os }}-
+          key: nsh-0.9.0-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'nsh.json', 'src/**', 'examples/**') }}
+          restore-keys: nsh-0.9.0-${{ runner.os }}-
       - name: GTK 4 (Linux host dependency)
         if: matrix.os == 'ubuntu-24.04'
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
       - uses: native-shell/setup-nsh@v1
         with:
-          version: '0.8.0'
+          version: '0.9.0'
       - run: nsh --version
       - name: playground nsh check
         working-directory: examples/playground
