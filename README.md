@@ -9,7 +9,7 @@ Cross-platform installed browser enumeration and targeted URL launching for [Nat
 - **Targeted URL launching**: Re-resolves the requested browser on every launch, falls back within the same browser family on channel changes, and never silently falls back to the OS default browser.
 - **Truthful `isDefault` detection**: Queries the OS HTTPS default handler natively on macOS, Windows, and Linux and reports `null` (`None` in Rust) rather than guessing when unavailable.
 - **Capability-gated & validated**: Validates URLs and enforces Native Shell's `capabilities.openUrl` permission before launching.
-- **Dual Rust + TSX support**: Use as a Native Shell module (`nsh-core` `0.9`, `"nsh": "^0.9"`) or as a standalone pure Rust crate (`default-features = false`).
+- **Dual Rust + TSX support**: Use as a Native Shell module (`nsh-core` `0.11`, `"nsh": "^0.11"`) or as a standalone pure Rust crate (`default-features = false`).
 
 ## Installation
 
@@ -22,7 +22,7 @@ Add `nsh-browsers` to your `nsh.json`:
   "dependencies": {
     "nsh-browsers": {
       "github": "AkaraChen/nsh-browsers",
-      "tag": "v0.2.0"
+      "tag": "v0.4.0"
     }
   }
 }
@@ -44,7 +44,7 @@ If your app declares `"capabilities"` in `nsh.json`, grant the URL schemes `open
 }
 ```
 
-`nsh-browsers` `0.2.x` targets only Native Shell `0.9.0` (`0.9.x`, `"nsh": "^0.9"` in [`nsh.json`](nsh.json)); Native Shell `0.8` is no longer supported.
+`nsh-browsers` `0.4.x` targets only Native Shell `0.11.0` (`0.11.x`, `"nsh": "^0.11"` in [`nsh.json`](nsh.json)); earlier Native Shell versions are no longer supported.
 
 ### Rust (`crates.io`)
 
@@ -52,7 +52,7 @@ To use `nsh-browsers` as a pure Rust library without Native Shell bindings, disa
 
 ```toml
 [dependencies]
-nsh-browsers = { version = "0.2", default-features = false }
+nsh-browsers = { version = "0.4", default-features = false }
 ```
 
 ```rust
